@@ -1,6 +1,6 @@
 import Boom from '@hapi/boom'
 
-import { PURPOSE, STATUS } from '~/src/constants.js'
+import { EN_GB, PURPOSE, STATUS } from '~/src/constants.js'
 import {
   auditAccountDeleted,
   auditEmailChanged,
@@ -10,22 +10,66 @@ import {
 import { normaliseMobile } from '~/src/lib/phone.js'
 import * as accountsRepository from '~/src/repositories/accounts-repository.js'
 import * as otpsRepository from '~/src/repositories/otps-repository.js'
+import { sendEmailChangedNotice } from '~/src/services/notice-service.js'
 import { clearRequestCount } from '~/src/services/otp-service.js'
 import { isTestAddress } from '~/src/services/test-otp-service.js'
 
 /**
- * Updates the email address on an account
+ * Updates the email address on an account (signed-in change email journey)
  * @param {string} uid
  * @param {string} id
+ * @param {string} [language] - the language of the email sent to the previous address
  */
-export async function updateEmail(uid, id) {
+export async function updateEmail(uid, id, language = EN_GB) {
+  const result = await applyEmailChange({
+    uid,
+    accountId: id,
+    phonePurpose: PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_PHONE,
+    emailPurpose: PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_EMAIL,
+    language
+  })
+
+  if (result.status !== STATUS.VALID) {
+    return { status: result.status }
+  }
+
+  await auditEmailChanged(result.accountId, result.oldEmail, result.newEmail)
+
+  return { status: STATUS.VALID }
+}
+
+/**
+ * Changes the email address on an account to the address on the verified
+ * email OTP record. Shared by the signed-in change email journey and the
+ * account recovery journey, which differ only in their OTP purposes and in
+ * what they audit.
+ *
+ * Both records must be verified, not yet used, and for the same account.
+ * On success both are used up, the request counts for the phone number and
+ * the new address are cleared, and the previous address is told of the
+ * change.
+ * @param {object} options
+ * @param {string} options.uid
+ * @param {string} options.accountId
+ * @param {PurposeType} options.phonePurpose
+ * @param {PurposeType} options.emailPurpose
+ * @param {string} options.language - the language of the email sent to the previous address
+ * @returns {Promise<{ status: 'invalid' | 'same-as-current' | 'already-in-use' } | { status: 'valid', accountId: string, oldEmail: string, newEmail: string, phone: string }>}
+ */
+export async function applyEmailChange({
+  uid,
+  accountId,
+  phonePurpose,
+  emailPurpose,
+  language
+}) {
   // Check we have the verified 'email' OTP record for the correct account
   const filterEmailOtp = {
     uid,
-    purpose: PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_EMAIL,
+    purpose: emailPurpose,
     verified: true,
     consumed: false,
-    accountId: id
+    accountId
   }
   const otpEmail = await otpsRepository.findOne(filterEmailOtp)
 
@@ -37,10 +81,10 @@ export async function updateEmail(uid, id) {
   // This is belt-and-braces as the UI enforces this too, but better to be safe here
   const filterPhoneOtp = {
     uid,
-    purpose: PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_PHONE,
+    purpose: phonePurpose,
     verified: true,
     consumed: false,
-    accountId: id
+    accountId
   }
   const otpPhone = await otpsRepository.findOne(filterPhoneOtp)
   if (!otpPhone) {
@@ -50,7 +94,7 @@ export async function updateEmail(uid, id) {
   const newEmail = otpEmail.target.toLowerCase()
 
   // Check the account exists
-  const account = await accountsRepository.findById(id)
+  const account = await accountsRepository.findById(accountId)
 
   if (!account) {
     return { status: STATUS.INVALID }
@@ -69,7 +113,7 @@ export async function updateEmail(uid, id) {
   }
 
   try {
-    await accountsRepository.update(id, accountUpdate)
+    await accountsRepository.update(accountId, accountUpdate)
   } catch (err) {
     if (accountsRepository.isDuplicateKeyError(err)) {
       const existing = await accountsRepository.findByEmail(newEmail)
@@ -92,9 +136,15 @@ export async function updateEmail(uid, id) {
   await clearRequestCount(otpPhone.target)
   await clearRequestCount(newEmail)
 
-  await auditEmailChanged(account._id, oldEmail, newEmail)
+  await sendEmailChangedNotice(oldEmail, language)
 
-  return { status: STATUS.VALID }
+  return {
+    status: STATUS.VALID,
+    accountId: account._id,
+    oldEmail,
+    newEmail,
+    phone: otpPhone.target
+  }
 }
 
 /**
@@ -236,4 +286,5 @@ export async function recordSignOut(id) {
 
 /**
  * @import { AccountDocument } from '~/src/repositories/accounts-repository.js'
+ * @import { PurposeType } from '~/src/constants.js'
  */

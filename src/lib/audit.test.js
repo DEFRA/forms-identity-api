@@ -1,14 +1,17 @@
 // @ts-expect-error - no types available for '@defra/cdp-auditing'
 import { audit } from '@defra/cdp-auditing'
+import { AuditEventMessageType } from '@defra/forms-model'
 
 import { PURPOSE } from '~/src/constants.js'
 import {
+  auditAccountRecovered,
   auditOtpIssued,
   auditOtpLockout,
   auditRegistration,
   auditSignIn,
   auditSignOut
 } from '~/src/lib/audit.js'
+import { publishEvent } from '~/src/messaging/publish-base.js'
 
 jest.mock('@defra/cdp-auditing', () => ({
   audit: jest.fn()
@@ -77,5 +80,39 @@ describe('audit events', () => {
       email: 'citizen@example.com',
       phone: '+447911123456'
     })
+  })
+
+  it('records an AccountRecovered event and publishes an account recovered message', async () => {
+    await auditAccountRecovered(
+      'uid-1',
+      'acc-1',
+      '+447911123456',
+      'old@example.com',
+      'new@example.com'
+    )
+
+    expect(audit).toHaveBeenCalledTimes(1)
+    expect(audit).toHaveBeenCalledWith({
+      event: 'AccountRecovered',
+      email: 'new@example.com',
+      accountId: 'acc-1',
+      uid: 'uid-1',
+      phone: '+447911123456',
+      oldEmail: 'old@example.com',
+      newEmail: 'new@example.com'
+    })
+    expect(publishEvent).toHaveBeenCalledTimes(1)
+    expect(publishEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: AuditEventMessageType.IDENTITY_ACCOUNT_RECOVERED,
+        entityId: 'acc-1',
+        data: {
+          accountId: 'acc-1',
+          uid: 'uid-1',
+          phone: '+447911123456',
+          changed: { old: 'old@example.com', new: 'new@example.com' }
+        }
+      })
+    )
   })
 })

@@ -3,6 +3,7 @@ import { audit } from '@defra/cdp-auditing'
 
 import {
   publishAccountDeletionEvent,
+  publishAccountRecoveredEvent,
   publishEmailAddressUpdatedEvent,
   publishPhoneNumberUpdatedEvent,
   publishRegistrationEvent,
@@ -23,7 +24,11 @@ export const AUDIT_EVENT = {
   OTP_LOCKED_OUT: 'OtpLockedOut',
   SIGN_IN: 'SignIn',
   SIGN_OUT: 'SignOut',
-  REGISTRATION: 'Registration'
+  REGISTRATION: 'Registration',
+  ACCOUNT_RECOVERED: 'AccountRecovered',
+  RECOVERY_PHONE_OTP_REQUESTED: 'RecoveryPhoneOtpRequested',
+  RECOVERY_EMAIL_OTP_REQUESTED: 'RecoveryEmailOtpRequested',
+  RECOVERY_DETAILS_NOT_MATCHED: 'RecoveryDetailsNotMatched'
 }
 
 /**
@@ -157,6 +162,94 @@ export async function auditRegistration(accountId, email, phone) {
 export async function auditAccountDeleted(accountId, email) {
   auditAccountEvent(AUDIT_EVENT.ACCOUNT_DELETED, accountId, email)
   await publishAccountDeletionEvent(accountId, email)
+}
+
+/**
+ * A user who could not access their email address proved who they are with
+ * their phone number and changed the email address on their account.
+ * @param {string} uid - the interaction the recovery was completed on
+ * @param {string} accountId - the account `_id`, which is also the OIDC `sub`
+ * @param {string} phone - the phone number the security code was sent to
+ * @param {string} oldEmail - the email address before the recovery
+ * @param {string} newEmail - the new, verified email address
+ */
+export async function auditAccountRecovered(
+  uid,
+  accountId,
+  phone,
+  oldEmail,
+  newEmail
+) {
+  auditAccountEvent(AUDIT_EVENT.ACCOUNT_RECOVERED, accountId, newEmail, {
+    uid,
+    phone,
+    oldEmail,
+    newEmail
+  })
+  await publishAccountRecoveredEvent(uid, accountId, phone, oldEmail, newEmail)
+}
+
+/**
+ * A security code was sent to the phone number of an account, so that the
+ * user can recover the account. Written only when the details match.
+ * @param {string} uid - the interaction the code belongs to
+ * @param {string} accountId
+ * @param {string} email - the email address on the account
+ * @param {string} phone - the phone number the code was sent to
+ * @param {number} requestCount - the number of codes requested for the phone number in the current window
+ */
+export function auditRecoveryPhoneOtpRequested(
+  uid,
+  accountId,
+  email,
+  phone,
+  requestCount
+) {
+  auditAccountEvent(
+    AUDIT_EVENT.RECOVERY_PHONE_OTP_REQUESTED,
+    accountId,
+    email,
+    {
+      uid,
+      phone,
+      requestCount: String(requestCount)
+    }
+  )
+}
+
+/**
+ * A security code was sent to the new email address in the recovery journey.
+ * @param {string} uid - the interaction the code belongs to
+ * @param {string} accountId
+ * @param {string} email - the new email address the code was sent to
+ * @param {number} requestCount - the number of codes requested for the address in the current window
+ */
+export function auditRecoveryEmailOtpRequested(
+  uid,
+  accountId,
+  email,
+  requestCount
+) {
+  auditAccountEvent(
+    AUDIT_EVENT.RECOVERY_EMAIL_OTP_REQUESTED,
+    accountId,
+    email,
+    {
+      uid,
+      requestCount: String(requestCount)
+    }
+  )
+}
+
+/**
+ * The email address and phone number entered to recover an account do not
+ * match an account. Nothing was sent.
+ * @param {string} uid
+ * @param {string} email - the email address as entered (lower case)
+ * @param {string} phone - the phone number entered, in E.164 format
+ */
+export function auditRecoveryDetailsNotMatched(uid, email, phone) {
+  auditEvent(AUDIT_EVENT.RECOVERY_DETAILS_NOT_MATCHED, email, { uid, phone })
 }
 
 /**

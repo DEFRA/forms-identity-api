@@ -2,7 +2,7 @@ import Boom from '@hapi/boom'
 import Joi from 'joi'
 
 import { EN_GB, PURPOSE, TRANSPORT } from '~/src/constants.js'
-import { getTransportType } from '~/src/routes/otp-helper.js'
+import { getTransportType, isRecoveryPurpose } from '~/src/routes/otp-helper.js'
 import { findOtp, requestOtp, verifyOtp } from '~/src/services/otp-service.js'
 
 const transportSchema = Joi.string()
@@ -10,6 +10,14 @@ const transportSchema = Joi.string()
   .default(TRANSPORT.EMAIL)
 const purposeSchema = Joi.string()
   .valid(...Object.keys(PURPOSE))
+  .default(PURPOSE.SIGNIN_VERIFY_EMAIL)
+
+// The recovery purposes are issued and verified only through the /recovery
+// routes, which find the account themselves rather than trust the caller
+const nonRecoveryPurposeSchema = Joi.string()
+  .valid(
+    ...Object.values(PURPOSE).filter((purpose) => !isRecoveryPurpose(purpose))
+  )
   .default(PURPOSE.SIGNIN_VERIFY_EMAIL)
 
 /**
@@ -25,7 +33,7 @@ export default /** @type {ServerRoute[]} */ ([
         payload: Joi.object({
           uid: Joi.string().required(),
           transport: transportSchema,
-          purpose: purposeSchema,
+          purpose: nonRecoveryPurposeSchema,
           // Account id should only be allowed for ACCOUNT_ purposes
           accountId: Joi.when('purpose', {
             is: PURPOSE.SIGNIN_VERIFY_EMAIL,
@@ -87,7 +95,7 @@ export default /** @type {ServerRoute[]} */ ([
             then: Joi.forbidden(),
             otherwise: Joi.string().required()
           }),
-          purpose: purposeSchema
+          purpose: nonRecoveryPurposeSchema
         })
       }
     },

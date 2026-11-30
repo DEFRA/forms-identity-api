@@ -15,6 +15,7 @@ import {
   updateEmail,
   updatePhone
 } from '~/src/services/account-service.js'
+import { sendEmailChangedNotice } from '~/src/services/notice-service.js'
 
 jest.mock('~/src/repositories/accounts-repository.js', () => ({
   findByEmail: jest.fn(),
@@ -26,6 +27,7 @@ jest.mock('~/src/repositories/otps-repository.js')
 jest.mock('~/src/repositories/otp-lockouts-repository.js')
 jest.mock('@defra/cdp-auditing')
 jest.mock('~/src/messaging/publish-base.js')
+jest.mock('~/src/services/notice-service.js')
 
 describe('account service', () => {
   const uid = 'uid-1'
@@ -104,6 +106,7 @@ describe('account service', () => {
       expect(updateAccount).not.toHaveBeenCalled()
       expect(update).not.toHaveBeenCalled()
       expect(audit).not.toHaveBeenCalled()
+      expect(sendEmailChangedNotice).not.toHaveBeenCalled()
     })
 
     it('should return already-in-use when email already exists', async () => {
@@ -135,6 +138,7 @@ describe('account service', () => {
       expect(update).not.toHaveBeenCalled()
       expect(findByEmail).toHaveBeenCalledWith(email)
       expect(audit).not.toHaveBeenCalled()
+      expect(sendEmailChangedNotice).not.toHaveBeenCalled()
     })
 
     it('should return valid when successful', async () => {
@@ -187,6 +191,36 @@ describe('account service', () => {
         newEmail: 'new-email@test.com',
         oldEmail: 'current-email@test.com'
       })
+      expect(sendEmailChangedNotice).toHaveBeenCalledWith(
+        'current-email@test.com',
+        'en-GB'
+      )
+    })
+
+    it('sends the notice to the previous address in the language given', async () => {
+      // @ts-expect-error - partial mock of test data
+      jest.mocked(findById).mockResolvedValueOnce({
+        status: 'active',
+        email: 'current-email@test.com',
+        _id: 'acc-id'
+      })
+      jest
+        .mocked(update)
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(true)
+      jest
+        .mocked(findOne)
+        // @ts-expect-error - partial mock of test data
+        .mockResolvedValueOnce(validOtp)
+        // @ts-expect-error - partial mock of test data
+        .mockResolvedValueOnce(validOtp)
+
+      await updateEmail(uid, id, 'cy')
+
+      expect(sendEmailChangedNotice).toHaveBeenCalledWith(
+        'current-email@test.com',
+        'cy'
+      )
     })
   })
 

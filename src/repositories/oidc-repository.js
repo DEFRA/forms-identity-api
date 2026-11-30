@@ -1,4 +1,5 @@
 import {
+  ACCOUNT_COLLECTION_NAMES,
   GRANTABLE_COLLECTION_NAMES,
   OIDC_COLLECTION_NAMES,
   db
@@ -104,6 +105,36 @@ export async function destroy(model, id) {
 }
 
 /**
+ * Ends every session of an account and deletes every grant and token issued
+ * to it, so that no browser or client stays signed in to it.
+ *
+ * Deleting a session does not tell the clients that keep a session of their
+ * own, and only the provider can sign the logout token that does. So this
+ * hands back the client sessions that were ended, for forms-identity-ui to
+ * send back-channel logout to.
+ * @param {string} accountId
+ * @returns {Promise<EndedSession[]>}
+ */
+export async function endAccountSessions(accountId) {
+  const filter = { 'payload.accountId': accountId }
+  const sessions = await db.collection('session').find(filter).toArray()
+
+  await Promise.all(
+    ACCOUNT_COLLECTION_NAMES.map((name) =>
+      db.collection(name).deleteMany(filter)
+    )
+  )
+
+  return sessions.flatMap(({ payload }) =>
+    Object.entries(
+      /** @type {Record<string, { sid?: string }>} */ (
+        payload?.authorizations ?? {}
+      )
+    ).flatMap(([clientId, { sid }]) => (sid ? [{ clientId, sid }] : []))
+  )
+}
+
+/**
  * @param {string} grantId
  */
 export async function revokeByGrantId(grantId) {
@@ -113,3 +144,7 @@ export async function revokeByGrantId(grantId) {
     )
   )
 }
+
+/**
+ * @typedef {{ clientId: string, sid: string }} EndedSession
+ */

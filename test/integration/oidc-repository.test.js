@@ -2,6 +2,7 @@ import { OIDC_COLLECTION_NAMES, db } from '~/src/mongo.js'
 import {
   consume,
   destroy,
+  endAccountSessions,
   find,
   findByUid,
   revokeByGrantId,
@@ -118,5 +119,60 @@ describe('oidc store', () => {
     await expect(stored('access_token', 't-2')).resolves.not.toBeNull()
     await expect(stored('refresh_token', 'r-2')).resolves.not.toBeNull()
     await expect(stored('session', 's-1')).resolves.not.toBeNull()
+  })
+
+  it('endAccountSessions ends every session, grant and token of the account', async () => {
+    await upsert(
+      'session',
+      's-1',
+      {
+        uid: 'u-1',
+        accountId: 'acc-1',
+        authorizations: {
+          'forms-runner': { sid: 'sid-1', grantId: 'g-1' },
+          'no-sid': { grantId: 'g-2' }
+        }
+      },
+      60
+    )
+    await upsert(
+      'session',
+      's-2',
+      {
+        uid: 'u-2',
+        accountId: 'acc-1',
+        authorizations: { 'forms-runner': { sid: 'sid-2', grantId: 'g-3' } }
+      },
+      60
+    )
+    await upsert('session', 's-3', { uid: 'u-3', accountId: 'acc-2' }, 60)
+    await upsert('grant', 'g-1', { accountId: 'acc-1' }, 60)
+    await upsert('refresh_token', 'r-1', { accountId: 'acc-1' }, 60)
+    await upsert('access_token', 't-1', { accountId: 'acc-1' }, 60)
+    await upsert('authorization_code', 'c-1', { accountId: 'acc-1' }, 60)
+    await upsert('refresh_token', 'r-2', { accountId: 'acc-2' }, 60)
+
+    await expect(endAccountSessions('acc-1')).resolves.toEqual([
+      { clientId: 'forms-runner', sid: 'sid-1' },
+      { clientId: 'forms-runner', sid: 'sid-2' }
+    ])
+
+    for (const [model, id] of [
+      ['session', 's-1'],
+      ['session', 's-2'],
+      ['grant', 'g-1'],
+      ['refresh_token', 'r-1'],
+      ['access_token', 't-1'],
+      ['authorization_code', 'c-1']
+    ]) {
+      await expect(stored(model, id)).resolves.toBeNull()
+    }
+    // another account is untouched
+    await expect(stored('session', 's-3')).resolves.not.toBeNull()
+    await expect(stored('refresh_token', 'r-2')).resolves.not.toBeNull()
+  })
+
+  it('endAccountSessions returns nothing for an account with no sessions', async () => {
+    await expect(endAccountSessions('acc-none')).resolves.toEqual([])
   })
 })

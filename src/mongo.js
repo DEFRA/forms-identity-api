@@ -39,6 +39,16 @@ export const GRANTABLE_COLLECTION_NAMES = [
   'refresh_token'
 ]
 
+/**
+ * Ending every session of an account must also delete every grant and token
+ * issued to it, across all of these collections.
+ */
+export const ACCOUNT_COLLECTION_NAMES = [
+  'session',
+  'grant',
+  ...GRANTABLE_COLLECTION_NAMES
+]
+
 const MONGO_DUPLICATE_KEY = 11000
 
 /**
@@ -175,6 +185,11 @@ export async function createIndexes(database) {
     .createIndex({ 'payload.uid': 1 }, { unique: true })
   for (const name of GRANTABLE_COLLECTION_NAMES) {
     await database.collection(name).createIndex({ 'payload.grantId': 1 }, {})
+  }
+  // ending every session of an account (account recovery) finds the
+  // artifacts by account
+  for (const name of ACCOUNT_COLLECTION_NAMES) {
+    await database.collection(name).createIndex({ 'payload.accountId': 1 }, {})
   }
 }
 

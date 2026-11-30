@@ -3,6 +3,7 @@ import Joi from 'joi'
 
 import {
   accountDeletionEventMapper,
+  accountRecoveredEventMapper,
   emailAddressUpdatedEventMapper,
   incorrectCodeEnteredEventMapper,
   incorrectCodeLockoutEventMapper,
@@ -143,6 +144,32 @@ export async function publishEmailAddressUpdatedEvent(
 ) {
   const auditMessage = emailAddressUpdatedEventMapper(
     accountId,
+    oldEmail,
+    newEmail
+  )
+
+  return validateAndPublishEvent(auditMessage)
+}
+
+/**
+ * Publish account recovered event
+ * @param {string} uid
+ * @param {string} accountId
+ * @param {string} phone
+ * @param {string} oldEmail
+ * @param {string} newEmail
+ */
+export async function publishAccountRecoveredEvent(
+  uid,
+  accountId,
+  phone,
+  oldEmail,
+  newEmail
+) {
+  const auditMessage = accountRecoveredEventMapper(
+    uid,
+    accountId,
+    phone,
     oldEmail,
     newEmail
   )

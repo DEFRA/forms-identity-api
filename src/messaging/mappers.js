@@ -263,6 +263,46 @@ export function emailAddressUpdatedEventMapper(accountId, oldEmail, newEmail) {
 }
 
 /**
+ * @param {string} uid - the interaction the recovery was completed on
+ * @param {string} accountId
+ * @param {string} phone - the phone number the security code was sent to
+ * @param {string} oldEmail
+ * @param {string} newEmail
+ * @returns {IdentityAccountRecoveredMessage}
+ */
+export function accountRecoveredEventMapper(
+  uid,
+  accountId,
+  phone,
+  oldEmail,
+  newEmail
+) {
+  /** @type {IdentityAccountRecoveredMessage} */
+  return {
+    schemaVersion: AuditEventMessageSchemaVersion.V1,
+    category: AuditEventMessageCategory.AUTHENTICATION,
+    source: AuditEventMessageSource.FORMS_IDENTITY,
+    type: AuditEventMessageType.IDENTITY_ACCOUNT_RECOVERED,
+    entityId: accountId,
+    createdAt: new Date(),
+    createdBy: {
+      id: accountId,
+      displayName: oldEmail
+    },
+    data: {
+      accountId,
+      uid,
+      phone,
+      changed: {
+        old: oldEmail,
+        new: newEmail
+      }
+    },
+    messageCreatedAt: new Date()
+  }
+}
+
+/**
  * @param {string} accountId
  * @param {string} email
  * @param {string} oldPhone
@@ -300,6 +340,6 @@ export function phoneNumberUpdatedEventMapper(
 }
 
 /**
- * @import { IdentitySignInSuccessfulMessage, IdentitySignOutMessage, IdentityRegistrationMessage, IdentityTooManyOtpsRequestedMessage, IdentityIncorrectCodeEnteredMessage, IdentityIncorrectCodeLockoutMessage, IdentityAccountDeletionMessage, IdentityEmailAddressUpdatedMessage, IdentityPhoneNumberUpdatedMessage } from '@defra/forms-model'
+ * @import { IdentitySignInSuccessfulMessage, IdentitySignOutMessage, IdentityRegistrationMessage, IdentityTooManyOtpsRequestedMessage, IdentityIncorrectCodeEnteredMessage, IdentityIncorrectCodeLockoutMessage, IdentityAccountDeletionMessage, IdentityEmailAddressUpdatedMessage, IdentityPhoneNumberUpdatedMessage, IdentityAccountRecoveredMessage } from '@defra/forms-model'
  * @import { PurposeType } from '~/src/constants.js'
  */

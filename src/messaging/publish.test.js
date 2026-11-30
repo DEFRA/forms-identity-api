@@ -9,6 +9,7 @@ import { PURPOSE } from '~/src/constants.js'
 import { publishEvent } from '~/src/messaging/publish-base.js'
 import {
   publishAccountDeletionEvent,
+  publishAccountRecoveredEvent,
   publishEmailAddressUpdatedEvent,
   publishIncorrectCodeEnteredEvent,
   publishIncorrectCodeLockoutEvent,
@@ -149,6 +150,26 @@ describe('publish identity events', () => {
         publishEmailAddressUpdatedEvent(accountId, 'old@example.gov.uk', email),
       data: {
         accountId,
+        changed: { old: 'old@example.gov.uk', new: email }
+      },
+      entityId: accountId,
+      createdBy: { id: accountId, displayName: 'old@example.gov.uk' }
+    },
+    {
+      name: 'account recovered',
+      type: AuditEventMessageType.IDENTITY_ACCOUNT_RECOVERED,
+      run: () =>
+        publishAccountRecoveredEvent(
+          uid,
+          accountId,
+          phone,
+          'old@example.gov.uk',
+          email
+        ),
+      data: {
+        accountId,
+        uid,
+        phone,
         changed: { old: 'old@example.gov.uk', new: email }
       },
       entityId: accountId,
