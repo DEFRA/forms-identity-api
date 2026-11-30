@@ -11,6 +11,7 @@ import {
   auditSignIn
 } from '~/src/lib/audit.js'
 import { normaliseMobile } from '~/src/lib/phone.js'
+import { runInTransaction } from '~/src/lib/transaction.js'
 import * as accountsRepository from '~/src/repositories/accounts-repository.js'
 import { endAccountSessions } from '~/src/repositories/oidc-repository.js'
 import * as otpsRepository from '~/src/repositories/otps-repository.js'
@@ -176,34 +177,43 @@ export async function resendPhoneCode({ uid, language, serviceName }) {
 
 /**
  * Checks the SMS code. A match marks the record verified, and extends its
- * expiry so the user has time to give a new email address.
+ * expiry so the user has time to give a new email address. The check and
+ * the writes it makes commit together.
  * @param {{ uid: string, code: string }} request
  */
-export async function verifyRecoveryPhone({ uid, code }) {
-  const checked = await checkCode(
-    {
-      uid,
-      purpose: PURPOSE.RECOVERY_VERIFY_PHONE,
-      verified: false,
-      consumed: false
-    },
-    code
-  )
+export function verifyRecoveryPhone({ uid, code }) {
+  return runInTransaction(async (session) => {
+    const checked = await checkCode(
+      {
+        uid,
+        purpose: PURPOSE.RECOVERY_VERIFY_PHONE,
+        verified: false,
+        consumed: false
+      },
+      code,
+      undefined,
+      session
+    )
 
-  if (checked.status !== 'matched') {
-    return { status: checked.status }
-  }
+    if (checked.status !== 'matched') {
+      return { status: checked.status }
+    }
 
-  const verified = await otpsRepository.update(checked.claim, {
-    verified: true,
-    expireAt: new Date(Date.now() + OTP_TTL_SECONDS * 1000)
+    const verified = await otpsRepository.update(
+      checked.claim,
+      {
+        verified: true,
+        expireAt: new Date(Date.now() + OTP_TTL_SECONDS * 1000)
+      },
+      session
+    )
+
+    if (!verified) {
+      return { status: STATUS.INVALID }
+    }
+
+    return { status: STATUS.VALID }
   })
-
-  if (!verified) {
-    return { status: STATUS.INVALID }
-  }
-
-  return { status: STATUS.VALID }
 }
 
 /**
@@ -309,40 +319,28 @@ export async function resendEmailCode({ uid, language, serviceName }) {
  * @returns {Promise<{ status: 'signed-in', accountId: string, endedSessions: EndedSession[] } | { status: 'invalid' | 'invalid-code-format' | 'invalid-code-consumed-or-expired' | 'same-as-current' | 'already-in-use' }>}
  */
 export async function completeRecovery({ uid, code, language }) {
-  const checked = await checkCode(
-    {
-      uid,
-      purpose: PURPOSE.RECOVERY_VERIFY_EMAIL,
-      verified: false,
-      consumed: false
-    },
-    code
-  )
+  const verifiedCode = await verifyRecoveryEmail(uid, code)
 
-  if (checked.status !== 'matched') {
-    return { status: checked.status }
-  }
-
-  const accountId = checked.doc.accountId
-
-  if (!accountId) {
-    return { status: STATUS.INVALID }
-  }
-
-  const verified = await otpsRepository.update(checked.claim, {
-    verified: true
-  })
-
-  if (!verified) {
-    return { status: STATUS.INVALID }
+  if (verifiedCode.status !== STATUS.VALID) {
+    return { status: verifiedCode.status }
   }
 
   const result = await applyEmailChange({
     uid,
-    accountId,
+    accountId: verifiedCode.accountId,
     phonePurpose: PURPOSE.RECOVERY_VERIFY_PHONE,
     emailPurpose: PURPOSE.RECOVERY_VERIFY_EMAIL,
-    language
+    language,
+    audit: async (change) => {
+      await auditAccountRecovered(
+        uid,
+        change.accountId,
+        change.phone,
+        change.oldEmail,
+        change.newEmail
+      )
+      await auditSignIn(change.accountId, change.newEmail, uid)
+    }
   })
 
   if (result.status !== STATUS.VALID) {
@@ -351,20 +349,57 @@ export async function completeRecovery({ uid, code, language }) {
 
   setUserId(result.accountId)
   const endedSessions = await endOtherSessions(result.accountId)
-  await auditAccountRecovered(
-    uid,
-    result.accountId,
-    result.phone,
-    result.oldEmail,
-    result.newEmail
-  )
-  await auditSignIn(result.accountId, result.newEmail, uid)
 
   return {
     status: STATUS.SIGNED_IN,
     accountId: result.accountId,
     endedSessions
   }
+}
+
+/**
+ * Checks the code sent to the new email address and marks the record
+ * verified. The check and the writes it makes commit together.
+ * @param {string} uid
+ * @param {string} code
+ * @returns {Promise<{ status: 'valid', accountId: string } | { status: 'invalid' | 'invalid-code-format' | 'invalid-code-consumed-or-expired' }>}
+ */
+function verifyRecoveryEmail(uid, code) {
+  return runInTransaction(async (session) => {
+    const checked = await checkCode(
+      {
+        uid,
+        purpose: PURPOSE.RECOVERY_VERIFY_EMAIL,
+        verified: false,
+        consumed: false
+      },
+      code,
+      undefined,
+      session
+    )
+
+    if (checked.status !== 'matched') {
+      return { status: checked.status }
+    }
+
+    const accountId = checked.doc.accountId
+
+    if (!accountId) {
+      return { status: STATUS.INVALID }
+    }
+
+    const verified = await otpsRepository.update(
+      checked.claim,
+      { verified: true },
+      session
+    )
+
+    if (!verified) {
+      return { status: STATUS.INVALID }
+    }
+
+    return { status: STATUS.VALID, accountId }
+  })
 }
 
 /**

@@ -11,6 +11,7 @@ import {
   auditSignIn
 } from '~/src/lib/audit.js'
 import { sendEmail, sendSms } from '~/src/lib/notify.js'
+import { runInTransaction } from '~/src/lib/transaction.js'
 import {
   publishIncorrectCodeEnteredEvent,
   publishIncorrectCodeLockoutEvent
@@ -249,10 +250,34 @@ export async function issueCode({
  * lockout lifts (null if not locked out), and the number of requests counted
  * in the current window
  */
-export async function claimOtpRequest(uid, purpose, target) {
+async function claimOtpRequest(uid, purpose, target) {
+  const attempt = () =>
+    runInTransaction((session) =>
+      claimOtpRequestInTransaction(uid, purpose, target, session)
+    )
+
+  try {
+    return await attempt()
+  } catch (err) {
+    // Concurrent first requests can race to insert the unique target.
+    if (!otpLockoutsRepository.isDuplicateKeyError(err)) {
+      throw err
+    }
+    return attempt()
+  }
+}
+
+/**
+ * @param {string} uid
+ * @param {PurposeType} purpose
+ * @param {string} target
+ * @param {ClientSession} session
+ * @returns {Promise<{ lockedUntil: Date | null, requests: number }>}
+ */
+async function claimOtpRequestInTransaction(uid, purpose, target, session) {
   const now = new Date()
   const key = { target }
-  const existing = await otpLockoutsRepository.findOne(key)
+  const existing = await otpLockoutsRepository.findOne(key, session)
 
   // The address is locked. Refuse the request and leave the record as it
   // is, so that requests during a lockout keep the same unlock time
@@ -270,7 +295,8 @@ export async function claimOtpRequest(uid, purpose, target) {
     // match nothing and their counts are added to the new window.
     await otpLockoutsRepository.update(
       { ...key, windowStartedAt: existing.windowStartedAt },
-      { windowStartedAt: now, requests: 0, lockedUntil: null }
+      { windowStartedAt: now, requests: 0, lockedUntil: null },
+      session
     )
   }
 
@@ -280,7 +306,8 @@ export async function claimOtpRequest(uid, purpose, target) {
   const counter = await otpLockoutsRepository.incrementRequests(
     key,
     { expireAt: new Date(now.getTime() + LOCKOUT_WINDOW_MS + LOCKOUT_MS) },
-    { windowStartedAt: now, lockedUntil: null }
+    { windowStartedAt: now, lockedUntil: null },
+    session
   )
 
   if (counter.requests <= LOCKOUT_MAX_REQUESTS) {
@@ -296,7 +323,8 @@ export async function claimOtpRequest(uid, purpose, target) {
 
   const locked = await otpLockoutsRepository.update(
     { ...key, lockedUntil: null },
-    { lockedUntil }
+    { lockedUntil },
+    session
   )
 
   if (locked) {
@@ -334,9 +362,10 @@ function hasWindowElapsed(counter, now) {
  * address, so the count they ran up getting in should not follow them into
  * their next sign-in.
  * @param {string} target - lowercased email
+ * @param {ClientSession} [session]
  */
-export function clearRequestCount(target) {
-  return otpLockoutsRepository.clear({ target })
+export function clearRequestCount(target, session) {
+  return otpLockoutsRepository.clear({ target }, session)
 }
 
 /**
@@ -346,9 +375,7 @@ export function clearRequestCount(target) {
  *                         drift from the configured TTL
  *   ((action))           -> the action the OTP is for (already translated into the target language)
  * and may contain:
- *   ((service_name))      -> the name of the service the sign in is for, or empty
- *   ((has_service_name))  -> 'yes' or 'no', for a conditional line such as
- *                         ((has_service_name??You're signing in to ((service_name)).))
+ *   ((service_phrase))      -> the name of the service the sign in is for (with a possible prefixed word), or empty
  * Both form keys are always sent, so a template that uses them never fails
  * for a sign in that names no form.
  * @param {string} email
@@ -377,6 +404,8 @@ function sendOtpEmail(email, code, purpose, language, serviceName) {
  *   ((code))           -> the 6-digit one-time code
  *   ((expiry_minutes)) -> derived from otp.ttlSeconds so the email can never
  *                         drift from the configured TTL
+ * and may contain:
+ *   ((service_phrase))      -> the name of the service the sign in is for (with a possible prefixed word), or empty
  * @param {string} phoneNumber
  * @param {string} code
  * @param {PurposeType} purpose - the action the OTP is for
@@ -410,6 +439,26 @@ function sendOtpSms(phoneNumber, code, purpose, language, serviceName) {
  * @returns {Promise<VerifyResult>}
  */
 export async function verifyOtp(uid, code, purpose, id) {
+  // A code that fails the shape schema cannot be a real code: turn it away as
+  // invalid before any lookup, and without spending a guess.
+  if (codeSchema.validate(code).error) {
+    return { status: STATUS.INVALID_CODE_FORMAT }
+  }
+
+  return runInTransaction((session) =>
+    verifyOtpInTransaction(uid, code, purpose, id, session)
+  )
+}
+
+/**
+ * @param {string} uid
+ * @param {string} code
+ * @param {PurposeType} purpose
+ * @param {string | undefined} id
+ * @param {ClientSession} session
+ * @returns {Promise<VerifyResult>}
+ */
+async function verifyOtpInTransaction(uid, code, purpose, id, session) {
   /** @type {OtpFilter} */
   const filter = {
     uid,
@@ -421,7 +470,7 @@ export async function verifyOtp(uid, code, purpose, id) {
     filter.accountId = id
   }
 
-  const checked = await checkCode(filter, code, id)
+  const checked = await checkCode(filter, code, id, session)
 
   if (checked.status !== MATCHED) {
     return checked
@@ -433,14 +482,25 @@ export async function verifyOtp(uid, code, purpose, id) {
   const failResult = { status: STATUS.INVALID }
 
   const account = doc.accountId
-    ? await accountsRepository.findById(doc.accountId)
-    : await accountsRepository.findByEmail(doc.target)
+    ? await accountsRepository.findById(doc.accountId, session)
+    : await accountsRepository.findByEmail(doc.target, session)
 
   if (account) {
-    return handleWhenAccountExists(account, uid, purpose, claim, failResult)
+    return handleWhenAccountExists(
+      account,
+      uid,
+      purpose,
+      claim,
+      failResult,
+      session
+    )
   }
 
-  const verified = await otpsRepository.update(claim, { verified: true })
+  const verified = await otpsRepository.update(
+    claim,
+    { verified: true },
+    session
+  )
 
   if (!verified) {
     return failResult
@@ -457,19 +517,23 @@ export async function verifyOtp(uid, code, purpose, id) {
  * that was read. Every write the caller makes with it lands only on that
  * version of the record — a concurrent resend replaces the hash, and a stale
  * guess or superseded code must never spend (or burn) the fresh code.
+ *
+ * Run it in a transaction and pass the session, so that the attempt spent,
+ * the record used up and the audit message for them commit together.
  * @param {OtpFilter} filter - must include uid, purpose, verified: false and consumed: false
  * @param {string} code
- * @param {string} [accountId] - the account for the incorrect-code audit messages
+ * @param {string | undefined} accountId - the account for the incorrect-code audit messages
+ * @param {ClientSession} session
  * @returns {Promise<{ status: 'invalid' } | { status: 'invalid-code-format' } | { status: 'invalid-code-consumed-or-expired' } | { status: 'matched', doc: OtpDocument, claim: OtpFilter & { codeHash: string } }>}
  */
-export async function checkCode(filter, code, accountId) {
+export async function checkCode(filter, code, accountId, session) {
   // A code that fails the shape schema cannot be a real code: turn it away as
   // invalid before any lookup, and without spending a guess.
   if (codeSchema.validate(code).error) {
     return { status: STATUS.INVALID_CODE_FORMAT }
   }
 
-  const doc = await otpsRepository.findOne(filter)
+  const doc = await otpsRepository.findOne(filter, session)
 
   if (!doc || !isGuessable(doc)) {
     return { status: STATUS.INVALID_CODE_CONSUMED_OR_EXPIRED }
@@ -483,7 +547,7 @@ export async function checkCode(filter, code, accountId) {
     return { status: MATCHED, doc, claim }
   }
 
-  const { consumed, target } = await spendAttempt(claim)
+  const { consumed, target } = await spendAttempt(claim, session)
 
   if (consumed) {
     await publishIncorrectCodeLockoutEvent(
@@ -511,26 +575,31 @@ export async function checkCode(filter, code, accountId) {
  * @param {PurposeType} purpose
  * @param {ClaimType} claim
  * @param {VerifyResult} failResult
+ * @param {ClientSession} session
  */
 async function handleWhenAccountExists(
   account,
   uid,
   purpose,
   claim,
-  failResult
+  failResult,
+  session
 ) {
   if (purpose === PURPOSE.SIGNIN_VERIFY_EMAIL) {
     // A successful sign-in shows that the user owns the address, so set the
     // OTP request count back to zero. The next sign-in then starts with the
     // full number of requests.
-    await clearRequestCount(account.email)
-
-    const consumed = await otpsRepository.update(claim, { consumed: true })
+    const consumed = await otpsRepository.update(
+      claim,
+      { consumed: true },
+      session
+    )
 
     if (!consumed) {
       return failResult // concurrently spent or superseded by a resend
     }
 
+    await clearRequestCount(account.email, session)
     setUserId(account._id)
     await auditSignIn(account._id, account.email, uid)
     return { status: STATUS.SIGNED_IN, accountId: account._id }
@@ -540,10 +609,14 @@ async function handleWhenAccountExists(
   // - PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_EMAIL
   // - PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_PHONE
   // - PURPOSE.ACCOUNT_CHANGE_PHONE_VERIFY_EMAIL
-  const verifiedOtp = await otpsRepository.update(claim, {
-    verified: true,
-    expireAt: new Date(Date.now() + OTP_TTL_SECONDS * 1000)
-  })
+  const verifiedOtp = await otpsRepository.update(
+    claim,
+    {
+      verified: true,
+      expireAt: new Date(Date.now() + OTP_TTL_SECONDS * 1000)
+    },
+    session
+  )
 
   if (!verifiedOtp) {
     return failResult
@@ -559,10 +632,8 @@ async function handleWhenAccountExists(
  * expiry in-app in case it hasn't been dropped yet - this is security
  * related, we need to be sure.
  *
- * Likewise the attempt budget. Reaching it marks the record used, but that
- * write can fail or be cut short by a crash, and a lockout that only holds
- * when the last write succeeded is no lockout at all. The count is the
- * authority; marking it used is the tidy-up.
+ * Likewise the attempt budget. The count is the authority even if a record
+ * has reached the limit without being marked consumed.
  * @param {OtpDocument} doc
  */
 function isGuessable(doc) {
@@ -574,18 +645,17 @@ function isGuessable(doc) {
 
 /**
  * Spends one attempt against the exact record version that was read. Hitting
- * the budget marks the record used, which is the tidy-up rather than the
- * lockout — isGuessable reads the count on the next attempt and is what
- * actually holds the door shut.
+ * the budget marks the record used. Both writes use the same transaction.
  * @param {Filter<OtpDocument>} claim
+ * @param {ClientSession} session
  */
-async function spendAttempt(claim) {
-  const updated = await otpsRepository.incrementAttempts(claim)
+async function spendAttempt(claim, session) {
+  const updated = await otpsRepository.incrementAttempts(claim, session)
   const attempts = updated?.attempts ?? 0
   let consumed = false
 
   if (attempts >= OTP_MAX_ATTEMPTS) {
-    consumed = await otpsRepository.update(claim, { consumed: true })
+    consumed = await otpsRepository.update(claim, { consumed: true }, session)
   }
 
   return { consumed, target: updated?.target }
@@ -620,7 +690,7 @@ export async function findOtp(uid, purpose) {
 }
 
 /**
- * @import { Filter, WithId } from 'mongodb'
+ * @import { ClientSession, Filter, WithId } from 'mongodb'
  * @import { HashOptions } from 'argon2'
  * @import { OtpDocument } from '~/src/repositories/otps-repository.js'
  * @import { OtpLockoutDocument } from '~/src/repositories/otp-lockouts-repository.js'

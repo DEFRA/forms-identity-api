@@ -1,6 +1,7 @@
 import Joi from 'joi'
 
 import { CY, EN_GB } from '~/src/constants.js'
+import { serviceNameSchema } from '~/src/routes/otp.js'
 import {
   checkPhone,
   completeRecovery,
@@ -11,25 +12,14 @@ import {
   verifyRecoveryPhone
 } from '~/src/services/recovery-service.js'
 
-/**
- * The longest form name put in a message. The name comes from the
- * authorisation request, which the browser can change, so a longer name is
- * shortened to this length before it is put in a text message. It is
- * shortened rather than refused, so that the user does not see an error
- * page.
- */
-const SERVICE_NAME_MAX_LENGTH = 150
-
 const uidSchema = Joi.string().required()
 
 const messageOptionsKeys = {
   language: Joi.string().valid(EN_GB, CY).default(EN_GB),
-  serviceName: Joi.string()
-    .trim()
-    .max(SERVICE_NAME_MAX_LENGTH)
-    .truncate()
-    .allow('')
-    .optional()
+  // The name comes from the authorisation request, which the browser can
+  // change, so it is shortened and has URL-like words removed before it is
+  // put in a message, as on the /otp routes
+  serviceName: serviceNameSchema.optional()
 }
 
 /**

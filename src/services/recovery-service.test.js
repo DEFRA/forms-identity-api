@@ -1,5 +1,7 @@
 import { STATUS } from '~/src/constants.js'
 import { logger } from '~/src/helpers/logging/logger.js'
+import { auditAccountRecovered, auditSignIn } from '~/src/lib/audit.js'
+import { client } from '~/src/mongo.js'
 import {
   findByEmail,
   findById
@@ -16,6 +18,7 @@ import {
   resendPhoneCode,
   verifyRecoveryPhone
 } from '~/src/services/recovery-service.js'
+import { createTransactionSession } from '~/test/helpers/transaction-session.js'
 
 jest.mock('~/src/repositories/accounts-repository.js')
 jest.mock('~/src/repositories/otps-repository.js')
@@ -23,6 +26,9 @@ jest.mock('~/src/services/account-service.js')
 jest.mock('~/src/services/otp-service.js')
 jest.mock('~/src/lib/audit.js')
 jest.mock('~/src/repositories/oidc-repository.js')
+jest.mock('~/src/mongo.js', () => ({
+  client: { startSession: jest.fn() }
+}))
 jest.mock('~/src/helpers/logging/logger.js', () => ({
   logger: { error: jest.fn() }
 }))
@@ -67,6 +73,16 @@ function matched(id) {
 }
 
 describe('recovery service', () => {
+  /** @type {ReturnType<typeof createTransactionSession>} */
+  let session
+
+  beforeEach(() => {
+    session = createTransactionSession()
+    jest
+      .mocked(client.startSession)
+      .mockReturnValue(/** @type {never} */ (session))
+  })
+
   describe('checkPhone', () => {
     it.each(['07911 123456', '+33 6 12 34 56 78', '07700 900123'])(
       'accepts the mobile number %p',
@@ -145,6 +161,27 @@ describe('recovery service', () => {
       expect(await verifyRecoveryPhone({ uid, code: '123456' })).toEqual({
         status: STATUS.INVALID
       })
+    })
+
+    it('checks the code and marks it verified in one transaction', async () => {
+      jest.mocked(checkCode).mockResolvedValueOnce(matched(accountId))
+      jest.mocked(update).mockResolvedValueOnce(true)
+
+      expect(await verifyRecoveryPhone({ uid, code: '123456' })).toEqual({
+        status: STATUS.VALID
+      })
+      expect(session.withTransaction).toHaveBeenCalledTimes(1)
+      expect(checkCode).toHaveBeenCalledWith(
+        expect.objectContaining({ uid, purpose: 'RECOVERY_VERIFY_PHONE' }),
+        '123456',
+        undefined,
+        session
+      )
+      expect(update).toHaveBeenCalledWith(
+        claim,
+        expect.objectContaining({ verified: true }),
+        session
+      )
     })
   })
 
@@ -230,8 +267,43 @@ describe('recovery service', () => {
         accountId,
         phonePurpose: 'RECOVERY_VERIFY_PHONE',
         emailPurpose: 'RECOVERY_VERIFY_EMAIL',
-        language: 'cy'
+        language: 'cy',
+        audit: expect.any(Function)
       })
+      expect(checkCode).toHaveBeenCalledWith(
+        expect.objectContaining({ uid, purpose: 'RECOVERY_VERIFY_EMAIL' }),
+        '123456',
+        undefined,
+        session
+      )
+      expect(update).toHaveBeenCalledWith(claim, { verified: true }, session)
+    })
+
+    it('audits the recovery and the sign-in in the email change transaction', async () => {
+      jest.mocked(checkCode).mockResolvedValueOnce(matched(accountId))
+      jest.mocked(update).mockResolvedValueOnce(true)
+      jest.mocked(applyEmailChange).mockResolvedValueOnce(emailChanged)
+      jest.mocked(endAccountSessions).mockResolvedValueOnce([])
+
+      await completeRecovery({ uid, code: '123456', language: 'en-GB' })
+
+      expect(auditAccountRecovered).not.toHaveBeenCalled()
+
+      const { audit } = jest.mocked(applyEmailChange).mock.calls[0][0]
+      await audit(emailChanged)
+
+      expect(auditAccountRecovered).toHaveBeenCalledWith(
+        uid,
+        accountId,
+        account.phone,
+        account.email,
+        'new@example.com'
+      )
+      expect(auditSignIn).toHaveBeenCalledWith(
+        accountId,
+        'new@example.com',
+        uid
+      )
     })
 
     it('ends the other sessions of the account and returns them', async () => {
