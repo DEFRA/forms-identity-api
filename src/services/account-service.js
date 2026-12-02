@@ -11,7 +11,10 @@ import { normaliseMobile } from '~/src/lib/phone.js'
 import { rollback, runInTransaction } from '~/src/lib/transaction.js'
 import * as accountsRepository from '~/src/repositories/accounts-repository.js'
 import * as otpsRepository from '~/src/repositories/otps-repository.js'
-import { sendEmailChangedNotice } from '~/src/services/notice-service.js'
+import {
+  sendEmailChangedToNewAddress,
+  sendEmailChangedToPreviousAddress
+} from '~/src/services/notice-service.js'
 import { clearRequestCount } from '~/src/services/otp-service.js'
 import { isTestAddress } from '~/src/services/test-otp-service.js'
 
@@ -63,14 +66,14 @@ export async function updateEmail(uid, id, language = EN_GB) {
  * Both records must be verified, not yet used, and for the same account.
  * The account change, the spent OTP records, the cleared request counts for
  * the phone number and the new address, and the audit commit together, so
- * none of them is left behind if another fails. The previous address is
- * told of the change only once it has committed.
+ * none of them is left behind if another fails. The new and previous
+ * addresses are told of the change only once it has committed.
  * @param {object} options
  * @param {string} options.uid
  * @param {string} options.accountId
  * @param {PurposeType} options.phonePurpose
  * @param {PurposeType} options.emailPurpose
- * @param {string} options.language - the language of the email sent to the previous address
+ * @param {string} options.language - the language of the emails sent to the new and previous addresses
  * @param {(change: EmailChange) => Promise<void>} options.audit - records the change, inside the transaction
  * @returns {Promise<{ status: 'invalid' | 'same-as-current' | 'already-in-use' } | ({ status: 'valid' } & EmailChange)>}
  */
@@ -174,7 +177,10 @@ export async function applyEmailChange({
     return outcome
   }
 
-  await sendEmailChangedNotice(outcome.oldEmail, language)
+  await Promise.all([
+    sendEmailChangedToNewAddress(outcome.newEmail, language),
+    sendEmailChangedToPreviousAddress(outcome.oldEmail, language)
+  ])
 
   return outcome
 }

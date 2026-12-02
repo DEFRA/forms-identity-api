@@ -18,7 +18,10 @@ import {
   updateEmail,
   updatePhone
 } from '~/src/services/account-service.js'
-import { sendEmailChangedNotice } from '~/src/services/notice-service.js'
+import {
+  sendEmailChangedToNewAddress,
+  sendEmailChangedToPreviousAddress
+} from '~/src/services/notice-service.js'
 import { createTransactionSession } from '~/test/helpers/transaction-session.js'
 
 jest.mock('~/src/repositories/accounts-repository.js', () => ({
@@ -123,7 +126,8 @@ describe('account service', () => {
       expect(updateAccount).not.toHaveBeenCalled()
       expect(update).not.toHaveBeenCalled()
       expect(audit).not.toHaveBeenCalled()
-      expect(sendEmailChangedNotice).not.toHaveBeenCalled()
+      expect(sendEmailChangedToNewAddress).not.toHaveBeenCalled()
+      expect(sendEmailChangedToPreviousAddress).not.toHaveBeenCalled()
     })
 
     it('should return already-in-use when email already exists', async () => {
@@ -159,7 +163,8 @@ describe('account service', () => {
       expect(update).not.toHaveBeenCalled()
       expect(findByEmail).toHaveBeenCalledWith(email)
       expect(audit).not.toHaveBeenCalled()
-      expect(sendEmailChangedNotice).not.toHaveBeenCalled()
+      expect(sendEmailChangedToNewAddress).not.toHaveBeenCalled()
+      expect(sendEmailChangedToPreviousAddress).not.toHaveBeenCalled()
     })
 
     it('should return valid when successful', async () => {
@@ -227,13 +232,17 @@ describe('account service', () => {
         newEmail: 'new-email@test.com',
         oldEmail: 'current-email@test.com'
       })
-      expect(sendEmailChangedNotice).toHaveBeenCalledWith(
+      expect(sendEmailChangedToNewAddress).toHaveBeenCalledWith(
+        'new-email@test.com',
+        'en-GB'
+      )
+      expect(sendEmailChangedToPreviousAddress).toHaveBeenCalledWith(
         'current-email@test.com',
         'en-GB'
       )
     })
 
-    it('sends the notice to the previous address in the language given', async () => {
+    it('sends the emails to the new and previous addresses in the language given', async () => {
       // @ts-expect-error - partial mock of test data
       jest.mocked(findById).mockResolvedValueOnce({
         status: 'active',
@@ -253,7 +262,11 @@ describe('account service', () => {
 
       await updateEmail(uid, id, 'cy')
 
-      expect(sendEmailChangedNotice).toHaveBeenCalledWith(
+      expect(sendEmailChangedToNewAddress).toHaveBeenCalledWith(
+        'new-email@test.com',
+        'cy'
+      )
+      expect(sendEmailChangedToPreviousAddress).toHaveBeenCalledWith(
         'current-email@test.com',
         'cy'
       )
@@ -283,7 +296,8 @@ describe('account service', () => {
       expect(clear).not.toHaveBeenCalled()
       expect(audit).not.toHaveBeenCalled()
       expect(session.endSession).toHaveBeenCalledTimes(1)
-      expect(sendEmailChangedNotice).not.toHaveBeenCalled()
+      expect(sendEmailChangedToNewAddress).not.toHaveBeenCalled()
+      expect(sendEmailChangedToPreviousAddress).not.toHaveBeenCalled()
     })
 
     it('should not audit, and should throw, when a write in the transaction fails', async () => {
@@ -308,7 +322,8 @@ describe('account service', () => {
 
       expect(audit).not.toHaveBeenCalled()
       expect(session.endSession).toHaveBeenCalledTimes(1)
-      expect(sendEmailChangedNotice).not.toHaveBeenCalled()
+      expect(sendEmailChangedToNewAddress).not.toHaveBeenCalled()
+      expect(sendEmailChangedToPreviousAddress).not.toHaveBeenCalled()
     })
 
     it('should roll back the email change and OTP consumption when publishing the audit event fails', async () => {

@@ -5,6 +5,10 @@ import { audit } from '@defra/cdp-auditing'
 import { StatusCodes } from 'http-status-codes'
 
 import { PURPOSE } from '~/src/constants.js'
+import {
+  getEmailChangedNewAddressContent,
+  getEmailChangedPreviousAddressContent
+} from '~/src/helpers/notice-content.js'
 import { sendEmail, sendSms } from '~/src/lib/notify.js'
 import {
   ACCOUNTS_COLLECTION_NAME,
@@ -134,11 +138,16 @@ describe('account recovery', () => {
       })
     ).toBe(0)
 
-    // the previous address is told of the change
-    expect(sendEmail).toHaveBeenLastCalledWith(
+    // the new and previous addresses are told of the change
+    expect(sendEmail).toHaveBeenCalledWith(
+      process.env.NOTIFY_EMAIL_CHANGED_ENGLISH_TEMPLATE_ID,
+      NEW_EMAIL,
+      getEmailChangedNewAddressContent('en-GB')
+    )
+    expect(sendEmail).toHaveBeenCalledWith(
       process.env.NOTIFY_EMAIL_CHANGED_ENGLISH_TEMPLATE_ID,
       OLD_EMAIL,
-      {}
+      getEmailChangedPreviousAddressContent('en-GB')
     )
 
     const account = await db

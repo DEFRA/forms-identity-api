@@ -222,14 +222,14 @@ export const config = convict({
       },
       /** @type {SchemaObj<string>} */
       emailChangedEnglishTemplateId: {
-        doc: 'GOV.UK Notify template id for the English email sent to the previous email address when the email address on an account is changed (has no placeholders)',
+        doc: 'GOV.UK Notify template id for the English emails sent to the new and previous email addresses when the email address on an account is changed (must contain ((subject)) and ((content)))',
         format: String,
         default: /** @type {string | null} */ (null),
         env: 'NOTIFY_EMAIL_CHANGED_ENGLISH_TEMPLATE_ID'
       },
       /** @type {SchemaObj<string>} */
       emailChangedWelshTemplateId: {
-        doc: 'GOV.UK Notify template id for the Welsh email sent to the previous email address when the email address on an account is changed (has no placeholders)',
+        doc: 'GOV.UK Notify template id for the Welsh emails sent to the new and previous email addresses when the email address on an account is changed (must contain ((subject)) and ((content)))',
         format: String,
         default: /** @type {string | null} */ (null),
         env: 'NOTIFY_EMAIL_CHANGED_WELSH_TEMPLATE_ID'
