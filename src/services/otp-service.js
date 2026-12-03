@@ -223,7 +223,13 @@ export async function issueCode({
     } else {
       await sendOtpEmail(target, code, purpose, language, serviceName)
     }
-    auditOtpIssued(uid, target)
+    auditOtpIssued({
+      uid,
+      purpose,
+      email: target,
+      accountId,
+      requestCount: requests
+    })
   } else {
     if (testAccountEmail) {
       // A test account's number is an Ofcom test number, so no phone exists
@@ -231,7 +237,14 @@ export async function issueCode({
     } else {
       await sendOtpSms(target, code, purpose, language, serviceName)
     }
-    auditOtpIssued(uid, auditEmail, target)
+    auditOtpIssued({
+      uid,
+      purpose,
+      email: auditEmail,
+      phone: target,
+      accountId,
+      requestCount: requests
+    })
   }
 
   return { status: STATUS.OTP_ISSUED, requests }

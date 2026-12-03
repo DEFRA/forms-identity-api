@@ -99,7 +99,10 @@ describe('otp-service', () => {
       expect(audit).toHaveBeenCalledWith({
         event: 'OtpIssued',
         email: 'test-email@test.com',
-        uid: 'uid-1'
+        uid: 'uid-1',
+        purpose: PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_EMAIL,
+        accountId,
+        requestCount: expect.any(String)
       })
     })
 
@@ -132,7 +135,10 @@ describe('otp-service', () => {
         event: 'OtpIssued',
         email: 'test-email@test.com',
         phone: '+447507123456',
-        uid: 'uid-1'
+        uid: 'uid-1',
+        purpose: PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_PHONE,
+        accountId,
+        requestCount: expect.any(String)
       })
     })
 

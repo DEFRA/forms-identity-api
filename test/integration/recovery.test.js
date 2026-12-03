@@ -172,15 +172,20 @@ describe('account recovery', () => {
     )
     expect(audit).toHaveBeenCalledWith(
       expect.objectContaining({
-        event: 'RecoveryPhoneOtpRequested',
+        event: 'OtpIssued',
+        uid,
+        purpose: PURPOSE.RECOVERY_VERIFY_PHONE,
         accountId: ACCOUNT_ID,
+        email: OLD_EMAIL,
         phone: PHONE_E164,
         requestCount: '1'
       })
     )
     expect(audit).toHaveBeenCalledWith(
       expect.objectContaining({
-        event: 'RecoveryEmailOtpRequested',
+        event: 'OtpIssued',
+        uid,
+        purpose: PURPOSE.RECOVERY_VERIFY_EMAIL,
         accountId: ACCOUNT_ID,
         email: NEW_EMAIL,
         requestCount: '1'
@@ -213,7 +218,7 @@ describe('account recovery', () => {
     expect(sendSms).not.toHaveBeenCalled()
 
     expect(audit).not.toHaveBeenCalledWith(
-      expect.objectContaining({ event: 'RecoveryPhoneOtpRequested' })
+      expect.objectContaining({ event: 'OtpIssued' })
     )
     expect(audit).toHaveBeenCalledWith(
       expect.objectContaining({

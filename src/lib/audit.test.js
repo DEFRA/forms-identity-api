@@ -19,14 +19,43 @@ jest.mock('@defra/cdp-auditing', () => ({
 jest.mock('~/src/messaging/publish-base.js')
 
 describe('audit events', () => {
-  it('records an OtpIssued event with the interaction id and email', () => {
-    auditOtpIssued('uid-1', 'citizen@example.com')
+  it('records an OtpIssued event with the interaction, purpose, email and request count', () => {
+    auditOtpIssued({
+      uid: 'uid-1',
+      purpose: PURPOSE.SIGNIN_VERIFY_EMAIL,
+      email: 'citizen@example.com',
+      requestCount: 1
+    })
 
     expect(audit).toHaveBeenCalledTimes(1)
     expect(audit).toHaveBeenCalledWith({
       event: 'OtpIssued',
       email: 'citizen@example.com',
-      uid: 'uid-1'
+      uid: 'uid-1',
+      purpose: 'SIGNIN_VERIFY_EMAIL',
+      requestCount: '1'
+    })
+  })
+
+  it('records an OtpIssued event with the phone number and account when a code is sent to a phone', () => {
+    auditOtpIssued({
+      uid: 'uid-1',
+      purpose: PURPOSE.RECOVERY_VERIFY_PHONE,
+      email: 'citizen@example.com',
+      phone: '+447700900123',
+      accountId: 'acc-1',
+      requestCount: 2
+    })
+
+    expect(audit).toHaveBeenCalledTimes(1)
+    expect(audit).toHaveBeenCalledWith({
+      event: 'OtpIssued',
+      email: 'citizen@example.com',
+      uid: 'uid-1',
+      purpose: 'RECOVERY_VERIFY_PHONE',
+      phone: '+447700900123',
+      accountId: 'acc-1',
+      requestCount: '2'
     })
   })
 

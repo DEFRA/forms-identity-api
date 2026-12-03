@@ -6,8 +6,6 @@ import { logger } from '~/src/helpers/logging/logger.js'
 import {
   auditAccountRecovered,
   auditRecoveryDetailsNotMatched,
-  auditRecoveryEmailOtpRequested,
-  auditRecoveryPhoneOtpRequested,
   auditSignIn
 } from '~/src/lib/audit.js'
 import { normaliseMobile } from '~/src/lib/phone.js'
@@ -84,14 +82,6 @@ async function issuePhoneCode(uid, phone, account, options) {
   if (result.status === STATUS.LOCKED_OUT) {
     return result
   }
-
-  auditRecoveryPhoneOtpRequested(
-    uid,
-    account._id,
-    account.email,
-    phone,
-    result.requests
-  )
 
   return { status: STATUS.OTP_ISSUED }
 }
@@ -278,8 +268,6 @@ export async function requestRecoveryEmail({
   if (result.status === STATUS.LOCKED_OUT) {
     return result
   }
-
-  auditRecoveryEmailOtpRequested(uid, account._id, newEmail, result.requests)
 
   return { status: STATUS.OTP_ISSUED }
 }

@@ -329,7 +329,13 @@ describe('signin service', () => {
         { language: EN_GB }
       )
 
-      expect(auditOtpIssued).toHaveBeenCalledWith('uid-1', 'a@b.com')
+      expect(auditOtpIssued).toHaveBeenCalledWith({
+        uid: 'uid-1',
+        purpose: PURPOSE.SIGNIN_VERIFY_EMAIL,
+        email: 'a@b.com',
+        accountId: undefined,
+        requestCount: 1
+      })
     })
 
     it('audits every resend, so the trail counts the codes sent', async () => {

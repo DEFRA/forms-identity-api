@@ -26,8 +26,6 @@ export const AUDIT_EVENT = {
   SIGN_OUT: 'SignOut',
   REGISTRATION: 'Registration',
   ACCOUNT_RECOVERED: 'AccountRecovered',
-  RECOVERY_PHONE_OTP_REQUESTED: 'RecoveryPhoneOtpRequested',
-  RECOVERY_EMAIL_OTP_REQUESTED: 'RecoveryEmailOtpRequested',
   RECOVERY_DETAILS_NOT_MATCHED: 'RecoveryDetailsNotMatched'
 }
 
@@ -59,19 +57,42 @@ function auditAccountEvent(event, accountId, email, fields = {}) {
 }
 
 /**
- * A one-time code was issued and sent to an email address. Recorded per
- * request, so a resend is its own event — the trail shows how many codes
- * went to an address and for which interaction.
- * @param {string} uid - the interaction the code belongs to
- * @param {string} email - the address the code was sent to (or account email if sent to phone)
- * @param {string} [phone] - the phone number the code was sent to
+ * A one-time code was issued and sent to an email address or phone number.
+ * Recorded per request, so a resend is its own event: the trail shows how many
+ * codes went to an address, for which interaction and for what purpose.
+ * Every journey that sends a code writes this one event, so the purpose is
+ * what tells a sign-in code from an account change or a recovery code.
+ * @param {object} details
+ * @param {string} details.uid - the interaction the code belongs to
+ * @param {PurposeType} details.purpose - what the code grants
+ * @param {string} details.email - the address the code was sent to, or the
+ * account email if it was sent to a phone
+ * @param {string} [details.phone] - the phone number the code was sent to
+ * @param {string} [details.accountId] - the account the code is for, when one
+ * is known (a sign-in code is issued before the account is looked up)
+ * @param {number} details.requestCount - the number of codes requested for
+ * this address or phone number in the current window, including this one
  */
-export function auditOtpIssued(uid, email, phone) {
+export function auditOtpIssued({
+  uid,
+  purpose,
+  email,
+  phone,
+  accountId,
+  requestCount
+}) {
+  /** @type {Record<string, string>} */
+  const fields = { uid, purpose, requestCount: String(requestCount) }
+
   if (phone) {
-    auditEvent(AUDIT_EVENT.OTP_ISSUED, email, { uid, phone })
-  } else {
-    auditEvent(AUDIT_EVENT.OTP_ISSUED, email, { uid })
+    fields.phone = phone
   }
+
+  if (accountId) {
+    fields.accountId = accountId
+  }
+
+  auditEvent(AUDIT_EVENT.OTP_ISSUED, email, fields)
 }
 
 /**
@@ -187,58 +208,6 @@ export async function auditAccountRecovered(
     newEmail
   })
   await publishAccountRecoveredEvent(uid, accountId, phone, oldEmail, newEmail)
-}
-
-/**
- * A security code was sent to the phone number of an account, so that the
- * user can recover the account. Written only when the details match.
- * @param {string} uid - the interaction the code belongs to
- * @param {string} accountId
- * @param {string} email - the email address on the account
- * @param {string} phone - the phone number the code was sent to
- * @param {number} requestCount - the number of codes requested for the phone number in the current window
- */
-export function auditRecoveryPhoneOtpRequested(
-  uid,
-  accountId,
-  email,
-  phone,
-  requestCount
-) {
-  auditAccountEvent(
-    AUDIT_EVENT.RECOVERY_PHONE_OTP_REQUESTED,
-    accountId,
-    email,
-    {
-      uid,
-      phone,
-      requestCount: String(requestCount)
-    }
-  )
-}
-
-/**
- * A security code was sent to the new email address in the recovery journey.
- * @param {string} uid - the interaction the code belongs to
- * @param {string} accountId
- * @param {string} email - the new email address the code was sent to
- * @param {number} requestCount - the number of codes requested for the address in the current window
- */
-export function auditRecoveryEmailOtpRequested(
-  uid,
-  accountId,
-  email,
-  requestCount
-) {
-  auditAccountEvent(
-    AUDIT_EVENT.RECOVERY_EMAIL_OTP_REQUESTED,
-    accountId,
-    email,
-    {
-      uid,
-      requestCount: String(requestCount)
-    }
-  )
 }
 
 /**
