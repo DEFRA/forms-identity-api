@@ -2,7 +2,8 @@ import {
   AuditEventMessageCategory,
   AuditEventMessageSchemaVersion,
   AuditEventMessageSource,
-  AuditEventMessageType
+  AuditEventMessageType,
+  IdentityRecoveryNotMatchedReason
 } from '@defra/forms-model'
 
 import { PURPOSE } from '~/src/constants.js'
@@ -14,6 +15,7 @@ import {
   publishIncorrectCodeEnteredEvent,
   publishIncorrectCodeLockoutEvent,
   publishPhoneNumberUpdatedEvent,
+  publishRecoveryDetailsNotMatchedEvent,
   publishRegistrationEvent,
   publishSignOutEvent,
   publishSuccessfulSignInEvent,
@@ -192,6 +194,21 @@ describe('publish identity events', () => {
       },
       entityId: accountId,
       createdBy: { id: accountId, displayName: '+440000000000' }
+    },
+    {
+      name: 'recovery details not matched',
+      type: AuditEventMessageType.IDENTITY_RECOVERY_DETAILS_NOT_MATCHED,
+      run: () =>
+        publishRecoveryDetailsNotMatchedEvent(
+          uid,
+          IdentityRecoveryNotMatchedReason.EMAIL_NOT_FOUND
+        ),
+      data: {
+        uid,
+        reason: IdentityRecoveryNotMatchedReason.EMAIL_NOT_FOUND
+      },
+      entityId: uid,
+      createdBy: { id: uid, displayName: uid }
     }
   ]
 

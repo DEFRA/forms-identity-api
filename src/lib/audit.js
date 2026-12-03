@@ -6,6 +6,7 @@ import {
   publishAccountRecoveredEvent,
   publishEmailAddressUpdatedEvent,
   publishPhoneNumberUpdatedEvent,
+  publishRecoveryDetailsNotMatchedEvent,
   publishRegistrationEvent,
   publishSignOutEvent,
   publishSuccessfulSignInEvent,
@@ -213,14 +214,30 @@ export async function auditAccountRecovered(
 /**
  * The email address and phone number entered to recover an account do not
  * match an account. Nothing was sent.
+ *
+ * The audit record holds the details as entered, for investigation. The
+ * published message carries only the interaction and the reason, as it is
+ * used for counting and the details are unverified.
  * @param {string} uid
  * @param {string} email - the email address as entered (lower case)
  * @param {string} phone - the phone number entered, in E.164 format
+ * @param {IdentityRecoveryNotMatchedReason} reason - which detail did not match
  */
-export function auditRecoveryDetailsNotMatched(uid, email, phone) {
-  auditEvent(AUDIT_EVENT.RECOVERY_DETAILS_NOT_MATCHED, email, { uid, phone })
+export async function auditRecoveryDetailsNotMatched(
+  uid,
+  email,
+  phone,
+  reason
+) {
+  auditEvent(AUDIT_EVENT.RECOVERY_DETAILS_NOT_MATCHED, email, {
+    uid,
+    phone,
+    reason
+  })
+  await publishRecoveryDetailsNotMatchedEvent(uid, reason)
 }
 
 /**
+ * @import { IdentityRecoveryNotMatchedReason } from '@defra/forms-model'
  * @import { PurposeType } from '~/src/constants.js'
  */

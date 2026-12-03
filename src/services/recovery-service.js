@@ -1,4 +1,5 @@
 import { setUserId } from '@defra/forms-common'
+import { IdentityRecoveryNotMatchedReason } from '@defra/forms-model'
 
 import { config } from '~/src/config/index.js'
 import { PURPOSE, STATUS, TRANSPORT } from '~/src/constants.js'
@@ -129,7 +130,13 @@ export async function startRecovery({
   const account = found?.phone === typedPhone ? found : null
 
   if (!account) {
-    auditRecoveryDetailsNotMatched(uid, typedEmail, typedPhone)
+    // The user gets the same answer either way, so the form cannot be used to
+    // find out whether an email address has an account. The reason is only
+    // recorded for reporting.
+    const reason = found
+      ? IdentityRecoveryNotMatchedReason.PHONE_NOT_MATCHED
+      : IdentityRecoveryNotMatchedReason.EMAIL_NOT_FOUND
+    await auditRecoveryDetailsNotMatched(uid, typedEmail, typedPhone, reason)
     return { status: STATUS.NOT_MATCHED }
   }
 

@@ -340,6 +340,34 @@ export function phoneNumberUpdatedEventMapper(
 }
 
 /**
- * @import { IdentitySignInSuccessfulMessage, IdentitySignOutMessage, IdentityRegistrationMessage, IdentityTooManyOtpsRequestedMessage, IdentityIncorrectCodeEnteredMessage, IdentityIncorrectCodeLockoutMessage, IdentityAccountDeletionMessage, IdentityEmailAddressUpdatedMessage, IdentityPhoneNumberUpdatedMessage, IdentityAccountRecoveredMessage } from '@defra/forms-model'
+ * The email address and phone number entered are not included: they are
+ * unverified and may belong to someone else. The CDP audit record holds them.
+ * @param {string} uid - the interaction the details were entered on
+ * @param {IdentityRecoveryNotMatchedReason} reason - which detail did not match
+ * @returns {IdentityRecoveryDetailsNotMatchedMessage}
+ */
+export function recoveryDetailsNotMatchedEventMapper(uid, reason) {
+  /** @type {IdentityRecoveryDetailsNotMatchedMessage} */
+  return {
+    schemaVersion: AuditEventMessageSchemaVersion.V1,
+    category: AuditEventMessageCategory.AUTHENTICATION,
+    source: AuditEventMessageSource.FORMS_IDENTITY,
+    type: AuditEventMessageType.IDENTITY_RECOVERY_DETAILS_NOT_MATCHED,
+    entityId: uid,
+    createdAt: new Date(),
+    createdBy: {
+      id: uid,
+      displayName: uid
+    },
+    data: {
+      uid,
+      reason
+    },
+    messageCreatedAt: new Date()
+  }
+}
+
+/**
+ * @import { IdentitySignInSuccessfulMessage, IdentitySignOutMessage, IdentityRegistrationMessage, IdentityTooManyOtpsRequestedMessage, IdentityIncorrectCodeEnteredMessage, IdentityIncorrectCodeLockoutMessage, IdentityAccountDeletionMessage, IdentityEmailAddressUpdatedMessage, IdentityPhoneNumberUpdatedMessage, IdentityAccountRecoveredMessage, IdentityRecoveryDetailsNotMatchedMessage, IdentityRecoveryNotMatchedReason } from '@defra/forms-model'
  * @import { PurposeType } from '~/src/constants.js'
  */

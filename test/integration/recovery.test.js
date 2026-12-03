@@ -2,6 +2,10 @@ import crypto from 'node:crypto'
 
 // @ts-expect-error - no types available for '@defra/cdp-auditing'
 import { audit } from '@defra/cdp-auditing'
+import {
+  AuditEventMessageType,
+  IdentityRecoveryNotMatchedReason
+} from '@defra/forms-model'
 import { StatusCodes } from 'http-status-codes'
 
 import { PURPOSE } from '~/src/constants.js'
@@ -10,6 +14,7 @@ import {
   getEmailChangedPreviousAddressContent
 } from '~/src/helpers/notice-content.js'
 import { sendEmail, sendSms } from '~/src/lib/notify.js'
+import { publishEvent } from '~/src/messaging/publish-base.js'
 import {
   ACCOUNTS_COLLECTION_NAME,
   OTPS_COLLECTION_NAME,
@@ -224,7 +229,17 @@ describe('account recovery', () => {
       expect.objectContaining({
         event: 'RecoveryDetailsNotMatched',
         email: OLD_EMAIL,
-        phone: '+447911123457'
+        phone: '+447911123457',
+        reason: IdentityRecoveryNotMatchedReason.PHONE_NOT_MATCHED
+      })
+    )
+    expect(publishEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: AuditEventMessageType.IDENTITY_RECOVERY_DETAILS_NOT_MATCHED,
+        data: {
+          uid,
+          reason: IdentityRecoveryNotMatchedReason.PHONE_NOT_MATCHED
+        }
       })
     )
   })
@@ -238,6 +253,15 @@ describe('account recovery', () => {
       })
     ).toEqual({ status: 'not-matched' })
     expect(sendSms).not.toHaveBeenCalled()
+    expect(publishEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: AuditEventMessageType.IDENTITY_RECOVERY_DETAILS_NOT_MATCHED,
+        data: {
+          uid: 'uid-unknown',
+          reason: IdentityRecoveryNotMatchedReason.EMAIL_NOT_FOUND
+        }
+      })
+    )
   })
 
   it('treats a deleted account as a mismatch', async () => {

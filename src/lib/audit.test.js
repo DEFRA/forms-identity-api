@@ -1,12 +1,16 @@
 // @ts-expect-error - no types available for '@defra/cdp-auditing'
 import { audit } from '@defra/cdp-auditing'
-import { AuditEventMessageType } from '@defra/forms-model'
+import {
+  AuditEventMessageType,
+  IdentityRecoveryNotMatchedReason
+} from '@defra/forms-model'
 
 import { PURPOSE } from '~/src/constants.js'
 import {
   auditAccountRecovered,
   auditOtpIssued,
   auditOtpLockout,
+  auditRecoveryDetailsNotMatched,
   auditRegistration,
   auditSignIn,
   auditSignOut
@@ -140,6 +144,36 @@ describe('audit events', () => {
           uid: 'uid-1',
           phone: '+447911123456',
           changed: { old: 'old@example.com', new: 'new@example.com' }
+        }
+      })
+    )
+  })
+
+  it('records a RecoveryDetailsNotMatched event and publishes a message without the details entered', async () => {
+    await auditRecoveryDetailsNotMatched(
+      'uid-1',
+      'citizen@example.com',
+      '+447911123456',
+      IdentityRecoveryNotMatchedReason.PHONE_NOT_MATCHED
+    )
+
+    expect(audit).toHaveBeenCalledTimes(1)
+    expect(audit).toHaveBeenCalledWith({
+      event: 'RecoveryDetailsNotMatched',
+      email: 'citizen@example.com',
+      uid: 'uid-1',
+      phone: '+447911123456',
+      reason: 'PHONE_NOT_MATCHED'
+    })
+    expect(publishEvent).toHaveBeenCalledTimes(1)
+    expect(publishEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: AuditEventMessageType.IDENTITY_RECOVERY_DETAILS_NOT_MATCHED,
+        entityId: 'uid-1',
+        createdBy: { id: 'uid-1', displayName: 'uid-1' },
+        data: {
+          uid: 'uid-1',
+          reason: IdentityRecoveryNotMatchedReason.PHONE_NOT_MATCHED
         }
       })
     )
