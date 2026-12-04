@@ -15,7 +15,7 @@ import * as accountsRepository from '~/src/repositories/accounts-repository.js'
 import { endAccountSessions } from '~/src/repositories/oidc-repository.js'
 import * as otpsRepository from '~/src/repositories/otps-repository.js'
 import { applyEmailChange } from '~/src/services/account-service.js'
-import { checkCode, issueCode } from '~/src/services/otp-service.js'
+import { MATCHED, checkCode, issueCode } from '~/src/services/otp-service.js'
 
 const OTP_TTL_SECONDS = config.get('otp.ttlSeconds')
 
@@ -160,35 +160,15 @@ export async function resendPhoneCode({ uid, language, serviceName }) {
  * the writes it makes commit together.
  * @param {{ uid: string, code: string }} request
  */
-export function verifyRecoveryPhone({ uid, code }) {
-  return runInTransaction(async (session) => {
-    const checked = await checkCode(
-      {
-        uid,
-        purpose: PURPOSE.RECOVERY_VERIFY_PHONE,
-        verified: false,
-        consumed: false
-      },
-      code,
-      undefined,
-      session
-    )
+export async function verifyRecoveryPhone({ uid, code }) {
+  const result = await verifyRecoveryCode(
+    uid,
+    code,
+    PURPOSE.RECOVERY_VERIFY_PHONE,
+    { expireAt: new Date(Date.now() + OTP_TTL_SECONDS * 1000) }
+  )
 
-    if (checked.status !== 'matched') {
-      return { status: checked.status }
-    }
-
-    const verified = await otpsRepository.update(
-      checked.claim,
-      {
-        verified: true,
-        expireAt: new Date(Date.now() + OTP_TTL_SECONDS * 1000)
-      },
-      session
-    )
-
-    return verified ? { status: STATUS.VALID } : { status: STATUS.INVALID }
-  })
+  return { status: result.status }
 }
 
 /**
@@ -330,23 +310,31 @@ export async function completeRecovery({ uid, code, language }) {
  * verified. The check and the writes it makes commit together.
  * @param {string} uid
  * @param {string} code
- * @returns {Promise<{ status: 'valid', accountId: string } | { status: 'invalid' | 'invalid-code-format' | 'invalid-code-consumed-or-expired' }>}
  */
 function verifyRecoveryEmail(uid, code) {
+  return verifyRecoveryCode(uid, code, PURPOSE.RECOVERY_VERIFY_EMAIL)
+}
+
+/**
+ * Checks a recovery code and marks the record verified. The check and the
+ * writes it makes commit together. A record with no account is turned away,
+ * because every later step of recovery reads the account from it.
+ * @param {string} uid
+ * @param {string} code
+ * @param {PurposeType} purpose
+ * @param {MatchKeysAndValues<OtpDocument>} [fields] - more fields to set with verified
+ * @returns {Promise<{ status: 'valid', accountId: string } | { status: 'invalid' | 'invalid-code-format' | 'invalid-code-consumed-or-expired' }>}
+ */
+function verifyRecoveryCode(uid, code, purpose, fields = {}) {
   return runInTransaction(async (session) => {
     const checked = await checkCode(
-      {
-        uid,
-        purpose: PURPOSE.RECOVERY_VERIFY_EMAIL,
-        verified: false,
-        consumed: false
-      },
+      { uid, purpose, verified: false, consumed: false },
       code,
       undefined,
       session
     )
 
-    if (checked.status !== 'matched') {
+    if (checked.status !== MATCHED) {
       return { status: checked.status }
     }
 
@@ -358,15 +346,13 @@ function verifyRecoveryEmail(uid, code) {
 
     const verified = await otpsRepository.update(
       checked.claim,
-      { verified: true },
+      { ...fields, verified: true },
       session
     )
 
-    if (!verified) {
-      return { status: STATUS.INVALID }
-    }
-
-    return { status: STATUS.VALID, accountId }
+    return verified
+      ? { status: STATUS.VALID, accountId }
+      : { status: STATUS.INVALID }
   })
 }
 
@@ -390,8 +376,10 @@ async function endOtherSessions(accountId) {
 }
 
 /**
- * @import { WithId } from 'mongodb'
+ * @import { MatchKeysAndValues, WithId } from 'mongodb'
+ * @import { PurposeType } from '~/src/constants.js'
  * @import { AccountDocument } from '~/src/repositories/accounts-repository.js'
  * @import { EndedSession } from '~/src/repositories/oidc-repository.js'
+ * @import { OtpDocument } from '~/src/repositories/otps-repository.js'
  * @import { MessageOptions } from '~/src/services/otp-service.js'
  */

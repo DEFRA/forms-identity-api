@@ -41,7 +41,7 @@ const LOCKOUT_WINDOW_MS = config.get('otp.lockout.windowSeconds') * 1000
 const LOCKOUT_MS = config.get('otp.lockout.durationSeconds') * 1000
 
 /** The status checkCode returns for a code that matches the record */
-const MATCHED = 'matched'
+export const MATCHED = 'matched'
 
 /**
  * argon2id cost for a code hash, at the OWASP minimum. A code is random,
