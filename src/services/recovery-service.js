@@ -187,11 +187,7 @@ export function verifyRecoveryPhone({ uid, code }) {
       session
     )
 
-    if (!verified) {
-      return { status: STATUS.INVALID }
-    }
-
-    return { status: STATUS.VALID }
+    return verified ? { status: STATUS.VALID } : { status: STATUS.INVALID }
   })
 }
 
