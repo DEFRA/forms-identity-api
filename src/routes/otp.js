@@ -2,7 +2,8 @@ import Boom from '@hapi/boom'
 import Joi from 'joi'
 
 import { EN_GB, PURPOSE, TRANSPORT } from '~/src/constants.js'
-import { getTransportType, isRecoveryPurpose } from '~/src/routes/otp-helper.js'
+import { getTransportType } from '~/src/helpers/transport-helper.js'
+import { isRecoveryPurpose } from '~/src/routes/otp-helper.js'
 import { findOtp, requestOtp, verifyOtp } from '~/src/services/otp-service.js'
 
 const transportSchema = Joi.string()
@@ -95,20 +96,13 @@ export default /** @type {ServerRoute[]} */ ([
       } = /** @type {{ uid: string, transport: TransportType, purpose: PurposeType, accountId?: string, target: string, serviceName?: string, language: string }} */ (
         request.payload
       )
-      // Further guards (in addition to Joi schema)
-      if (
-        getTransportType(purpose) === TRANSPORT.EMAIL &&
-        transport !== TRANSPORT.EMAIL
-      ) {
+      // Further guard (in addition to Joi schema). The service works out the
+      // transport from the purpose, so a transport that does not match the
+      // purpose is an error in the request.
+      if (transport !== getTransportType(purpose)) {
         throw Boom.badRequest()
       }
-      if (
-        getTransportType(purpose) === TRANSPORT.SMS &&
-        transport !== TRANSPORT.SMS
-      ) {
-        throw Boom.badRequest()
-      }
-      return requestOtp(uid, target, transport, purpose, {
+      return requestOtp(uid, target, purpose, {
         serviceName,
         language,
         accountId

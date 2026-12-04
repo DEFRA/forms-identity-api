@@ -5,6 +5,7 @@ import argon2 from 'argon2'
 import { config } from '~/src/config/index.js'
 import { CY, PURPOSE, STATUS, TRANSPORT } from '~/src/constants.js'
 import { getActionContextForPurpose } from '~/src/helpers/language-helper.js'
+import { getTransportType } from '~/src/helpers/transport-helper.js'
 import {
   auditOtpIssued,
   auditOtpLockout,
@@ -61,6 +62,12 @@ const CODE_HASH_OPTIONS = {
  * @typedef {{ uid: string, purpose: PurposeType, verified: boolean, consumed: boolean, accountId?: string }} OtpFilter
  */
 
+/**
+ * @typedef {object} MessageOptions
+ * @property {string} language - the language for the messages
+ * @property {string} [serviceName] - the name of the form, for the messages
+ */
+
 // Every OTP operation filters on {uid, purpose, and possibly accountId} — never uid alone — so codes
 // are isolated per interaction and per purpose.
 
@@ -102,31 +109,30 @@ async function getAccountWithGuard(accountId) {
  * {uid, purpose} (upsert = resend semantics: one live code per authority
  * per interaction) and delivers the plaintext via Notify. A code that goes
  * by email to a test address is kept for the test to read (see
- * test-otp-service.js).
+ * test-otp-service.js). The transport is set by the purpose.
  * @param {string} uid
  * @param { string | undefined } email - not used if sending by SMS
- * @param {typeof TRANSPORT[keyof typeof TRANSPORT]} transportType
  * @param {PurposeType} purpose
- * @param {{ serviceName?: string, language: string, accountId?: string }} options - additional options
+ * @param {MessageOptions & { accountId?: string }} options - additional options
  * Options:
  * serviceName - name of the service sending the OTP
  * language - language for the OTP message
  * accountId - id of account if email address not passed in
  */
-export async function requestOtp(uid, email, transportType, purpose, options) {
+export async function requestOtp(uid, email, purpose, options) {
   let target = email?.toLowerCase()
-  let accountEmail = ''
   const { serviceName, language, accountId } = options
+
+  /** @type {WithId<AccountDocument> | undefined} */
+  let account
 
   if (purpose !== PURPOSE.SIGNIN_VERIFY_EMAIL) {
     // Verify account exists
-    const account = await getAccountWithGuard(accountId)
+    account = await getAccountWithGuard(accountId)
 
     if (usePhoneFromAccount(purpose)) {
       // Get phone from account - ignore anything passed in
       target = account.phone
-      // Get account email for auditing purposes
-      accountEmail = account.email
     }
 
     if (useEmailFromAccount(purpose)) {
@@ -139,16 +145,10 @@ export async function requestOtp(uid, email, transportType, purpose, options) {
     throw Boom.badRequest()
   }
 
-  const result = await issueCode({
-    uid,
-    purpose,
-    target,
-    transport: transportType,
-    accountId,
-    language,
-    serviceName,
-    auditEmail: accountEmail
-  })
+  const result = await issueCode(
+    { uid, purpose, target, account },
+    { language, serviceName }
+  )
 
   if (result.status === STATUS.LOCKED_OUT) {
     return result
@@ -160,36 +160,30 @@ export async function requestOtp(uid, email, transportType, purpose, options) {
 /**
  * Issues a code for {uid, purpose}: counts the request against the target,
  * stores only the argon2 hash (upsert = resend semantics: one live code per
- * authority per interaction) and delivers the plain code.
+ * authority per interaction) and delivers the plain code. The transport is
+ * set by the purpose.
  *
  * Delivery:
  * - by email, a code for a test address is kept for the test to read
  *   instead of being sent (see test-otp-service.js)
- * - by SMS, a code for a test account (testAccountEmail) is kept under the
- *   account's email address instead of being sent
- * @param {object} options
- * @param {string} options.uid
- * @param {PurposeType} options.purpose
- * @param {string} options.target - lowercased email, or E.164 phone number
- * @param {TransportType} options.transport
- * @param {string} [options.accountId] - stored on the record
- * @param {string} options.language
- * @param {string} [options.serviceName]
- * @param {string} [options.auditEmail] - the account email for the OtpIssued record of an SMS code
- * @param {string} [options.testAccountEmail] - the test address to keep an SMS code under
+ * - by SMS, a code for a test account (one whose email address is a test
+ *   address) is kept under the account's email address instead of being
+ *   sent
+ * @param {object} request
+ * @param {string} request.uid
+ * @param {PurposeType} request.purpose
+ * @param {string} request.target - lowercased email, or E.164 phone number
+ * @param {WithId<AccountDocument>} [request.account] - the account the code
+ * is for: its id is stored on the record, and its email address is audited
+ * for an SMS code. Absent for sign-in.
+ * @param {MessageOptions} messageOptions
  * @returns {Promise<{ status: 'locked-out', lockedUntil: string } | { status: 'otp-issued' }>}
  */
-export async function issueCode({
-  uid,
-  purpose,
-  target,
-  transport,
-  accountId,
-  language,
-  serviceName,
-  auditEmail = '',
-  testAccountEmail
-}) {
+export async function issueCode(
+  { uid, purpose, target, account },
+  { language, serviceName }
+) {
+  const accountId = account?._id
   const claim = await claimOtpRequest(uid, purpose, target)
 
   if (claim.lockedUntil) {
@@ -218,7 +212,7 @@ export async function issueCode({
     }
   )
 
-  if (transport === TRANSPORT.EMAIL) {
+  if (getTransportType(purpose) === TRANSPORT.EMAIL) {
     if (isTestAddress(target)) {
       // A test address has no mailbox
       await keepTestOtp(target, purpose, code, expireAt)
@@ -233,16 +227,17 @@ export async function issueCode({
       requestCount: requests
     })
   } else {
-    if (testAccountEmail) {
+    const accountEmail = account?.email ?? ''
+    if (isTestAddress(accountEmail)) {
       // A test account's number is an Ofcom test number, so no phone exists
-      await keepTestOtp(testAccountEmail, purpose, code, expireAt)
+      await keepTestOtp(accountEmail, purpose, code, expireAt)
     } else {
       await sendOtpSms(target, code, purpose, language, serviceName)
     }
     auditOtpIssued({
       uid,
       purpose,
-      email: auditEmail,
+      email: accountEmail,
       phone: target,
       accountId,
       requestCount: requests
@@ -709,7 +704,8 @@ export async function findOtp(uid, purpose) {
  * @import { HashOptions } from 'argon2'
  * @import { OtpDocument } from '~/src/repositories/otps-repository.js'
  * @import { OtpLockoutDocument } from '~/src/repositories/otp-lockouts-repository.js'
- * @import { PurposeType, TransportType } from '~/src/constants.js'
+ * @import { PurposeType } from '~/src/constants.js'
+ * @import { AccountDocument } from '~/src/repositories/accounts-repository.js'
  * @typedef {{ status: 'invalid' } | { status: 'invalid-code-format' } | { status: 'invalid-code-consumed-or-expired' } | { status: 'phone-required' } | { status: 'signed-in', accountId: string } | { status: 'valid' }} VerifyResult
  * @typedef {{ status: 'invalid' } | { status: 'invalid-phone' } | { status: 'signed-in', accountId: string }} CompleteResult
  * @typedef {{ lockedUntil: Date } | { lockedUntil: null, requests: number }} ClaimResult

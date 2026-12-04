@@ -6,7 +6,7 @@ import {
 } from '@defra/forms-model'
 
 import { TRANSPORT } from '~/src/constants.js'
-import { getTransportType } from '~/src/routes/otp-helper.js'
+import { getTransportType } from '~/src/helpers/transport-helper.js'
 
 /**
  *

@@ -6,7 +6,7 @@ import {
 import Boom from '@hapi/boom'
 import argon2 from 'argon2'
 
-import { EN_GB, PURPOSE, TRANSPORT } from '~/src/constants.js'
+import { EN_GB, PURPOSE } from '~/src/constants.js'
 import {
   auditOtpIssued,
   auditOtpLockout,
@@ -232,7 +232,7 @@ function lastSentCode() {
  * @param {string} uid
  */
 async function request(uid, email = 'a@b.com') {
-  await requestOtp(uid, email, TRANSPORT.EMAIL, PURPOSE.SIGNIN_VERIFY_EMAIL, {
+  await requestOtp(uid, email, PURPOSE.SIGNIN_VERIFY_EMAIL, {
     language: EN_GB
   })
   return lastSentCode()
@@ -243,13 +243,9 @@ describe('signin service', () => {
     it('stores an argon2 hash keyed by {uid, purpose} and sends the code', async () => {
       const docs = build()
 
-      await requestOtp(
-        'uid-1',
-        'A@B.com',
-        TRANSPORT.EMAIL,
-        PURPOSE.SIGNIN_VERIFY_EMAIL,
-        { language: EN_GB }
-      )
+      await requestOtp('uid-1', 'A@B.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+        language: EN_GB
+      })
 
       expect(sendEmail).toHaveBeenCalledWith(
         process.env.NOTIFY_OTP_ENGLISH_TEMPLATE_ID,
@@ -276,13 +272,9 @@ describe('signin service', () => {
     it('hashes the code with argon2id at the OWASP minimum cost', async () => {
       const storedOtps = build()
 
-      await requestOtp(
-        'uid-1',
-        'a@b.com',
-        TRANSPORT.EMAIL,
-        PURPOSE.SIGNIN_VERIFY_EMAIL,
-        { language: EN_GB }
-      )
+      await requestOtp('uid-1', 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+        language: EN_GB
+      })
 
       expect(storedOtps[0].codeHash).toMatch(
         /^\$argon2id\$v=19\$m=19456,p=1,t=2\$/
@@ -300,13 +292,9 @@ describe('signin service', () => {
       try {
         for (let attempt = 0; attempt < 500; attempt++) {
           build()
-          await requestOtp(
-            'uid-1',
-            'a@b.com',
-            TRANSPORT.EMAIL,
-            PURPOSE.SIGNIN_VERIFY_EMAIL,
-            { language: EN_GB }
-          )
+          await requestOtp('uid-1', 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+            language: EN_GB
+          })
           const code = lastSentCode()
           expect(code).toMatch(/^\d{6}$/)
           sawLeadingZero ||= code.startsWith('0')
@@ -321,13 +309,9 @@ describe('signin service', () => {
     it('audits the issue against the interaction and the normalised address', async () => {
       build()
 
-      await requestOtp(
-        'uid-1',
-        'A@B.com',
-        TRANSPORT.EMAIL,
-        PURPOSE.SIGNIN_VERIFY_EMAIL,
-        { language: EN_GB }
-      )
+      await requestOtp('uid-1', 'A@B.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+        language: EN_GB
+      })
 
       expect(auditOtpIssued).toHaveBeenCalledWith({
         uid: 'uid-1',
@@ -341,20 +325,12 @@ describe('signin service', () => {
     it('audits every resend, so the trail counts the codes sent', async () => {
       build()
 
-      await requestOtp(
-        'uid-1',
-        'a@b.com',
-        TRANSPORT.EMAIL,
-        PURPOSE.SIGNIN_VERIFY_EMAIL,
-        { language: EN_GB }
-      )
-      await requestOtp(
-        'uid-1',
-        'a@b.com',
-        TRANSPORT.EMAIL,
-        PURPOSE.SIGNIN_VERIFY_EMAIL,
-        { language: EN_GB }
-      )
+      await requestOtp('uid-1', 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+        language: EN_GB
+      })
+      await requestOtp('uid-1', 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+        language: EN_GB
+      })
 
       expect(auditOtpIssued).toHaveBeenCalledTimes(2)
     })
@@ -366,13 +342,9 @@ describe('signin service', () => {
       jest.mocked(sendEmail).mockRejectedValue(new Error('Notify is down'))
 
       await expect(
-        requestOtp(
-          'uid-1',
-          'a@b.com',
-          TRANSPORT.EMAIL,
-          PURPOSE.SIGNIN_VERIFY_EMAIL,
-          { language: EN_GB }
-        )
+        requestOtp('uid-1', 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+          language: EN_GB
+        })
       ).rejects.toThrow('Notify is down')
       expect(auditOtpIssued).not.toHaveBeenCalled()
     })
@@ -400,13 +372,9 @@ describe('signin service', () => {
 
       for (let i = 0; i < MAX_REQUESTS; i++) {
         await expect(
-          requestOtp(
-            `uid-${i}`,
-            'a@b.com',
-            TRANSPORT.EMAIL,
-            PURPOSE.SIGNIN_VERIFY_EMAIL,
-            { language: EN_GB }
-          )
+          requestOtp(`uid-${i}`, 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+            language: EN_GB
+          })
         ).resolves.toEqual({
           status: 'otp-issued'
         })
@@ -419,20 +387,15 @@ describe('signin service', () => {
     it('locks the address out on the request past the limit, sending no code', async () => {
       const docs = build()
       for (let i = 0; i < MAX_REQUESTS; i++) {
-        await requestOtp(
-          `uid-${i}`,
-          'a@b.com',
-          TRANSPORT.EMAIL,
-          PURPOSE.SIGNIN_VERIFY_EMAIL,
-          { language: EN_GB }
-        )
+        await requestOtp(`uid-${i}`, 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+          language: EN_GB
+        })
       }
       jest.mocked(sendEmail).mockClear()
 
       const result = await requestOtp(
         'uid-over',
         'a@b.com',
-        TRANSPORT.EMAIL,
         PURPOSE.SIGNIN_VERIFY_EMAIL,
         { language: EN_GB }
       )
@@ -453,21 +416,13 @@ describe('signin service', () => {
       const before = Date.now()
 
       for (let i = 0; i <= MAX_REQUESTS; i++) {
-        await requestOtp(
-          `uid-${i}`,
-          'a@b.com',
-          TRANSPORT.EMAIL,
-          PURPOSE.SIGNIN_VERIFY_EMAIL,
-          { language: EN_GB }
-        )
+        await requestOtp(`uid-${i}`, 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+          language: EN_GB
+        })
       }
-      await requestOtp(
-        'uid-again',
-        'a@b.com',
-        TRANSPORT.EMAIL,
-        PURPOSE.SIGNIN_VERIFY_EMAIL,
-        { language: EN_GB }
-      )
+      await requestOtp('uid-again', 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+        language: EN_GB
+      })
 
       const lockedUntil = counters[0].lockedUntil.getTime()
       expect(lockedUntil).toBeGreaterThanOrEqual(before + TWO_HOURS_MS)
@@ -484,20 +439,15 @@ describe('signin service', () => {
     it('keeps refusing while the lockout holds, without pushing the clock out', async () => {
       build()
       for (let i = 0; i <= MAX_REQUESTS; i++) {
-        await requestOtp(
-          `uid-${i}`,
-          'a@b.com',
-          TRANSPORT.EMAIL,
-          PURPOSE.SIGNIN_VERIFY_EMAIL,
-          { language: EN_GB }
-        )
+        await requestOtp(`uid-${i}`, 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+          language: EN_GB
+        })
       }
       const lockedUntil = counters[0].lockedUntil
 
       const result = await requestOtp(
         'uid-later',
         'a@b.com',
-        TRANSPORT.EMAIL,
         PURPOSE.SIGNIN_VERIFY_EMAIL,
         { language: EN_GB }
       )
@@ -521,7 +471,6 @@ describe('signin service', () => {
         result = await requestOtp(
           `uid-${i}`,
           'A@B.com',
-          TRANSPORT.EMAIL,
           PURPOSE.SIGNIN_VERIFY_EMAIL,
           { language: EN_GB }
         )
@@ -536,23 +485,15 @@ describe('signin service', () => {
     it('counts each address separately', async () => {
       build()
       for (let i = 0; i <= MAX_REQUESTS; i++) {
-        await requestOtp(
-          `uid-${i}`,
-          'a@b.com',
-          TRANSPORT.EMAIL,
-          PURPOSE.SIGNIN_VERIFY_EMAIL,
-          { language: EN_GB }
-        )
+        await requestOtp(`uid-${i}`, 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+          language: EN_GB
+        })
       }
 
       await expect(
-        requestOtp(
-          'uid-other',
-          'c@d.com',
-          TRANSPORT.EMAIL,
-          PURPOSE.SIGNIN_VERIFY_EMAIL,
-          { language: EN_GB }
-        )
+        requestOtp('uid-other', 'c@d.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+          language: EN_GB
+        })
       ).resolves.toEqual({
         status: 'otp-issued'
       })
@@ -561,25 +502,17 @@ describe('signin service', () => {
     it('starts the count again once the lockout has passed', async () => {
       build()
       for (let i = 0; i <= MAX_REQUESTS; i++) {
-        await requestOtp(
-          `uid-${i}`,
-          'a@b.com',
-          TRANSPORT.EMAIL,
-          PURPOSE.SIGNIN_VERIFY_EMAIL,
-          { language: EN_GB }
-        )
+        await requestOtp(`uid-${i}`, 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+          language: EN_GB
+        })
       }
 
       ageCounter('a@b.com', TWO_HOURS_MS)
 
       await expect(
-        requestOtp(
-          'uid-after',
-          'a@b.com',
-          TRANSPORT.EMAIL,
-          PURPOSE.SIGNIN_VERIFY_EMAIL,
-          { language: EN_GB }
-        )
+        requestOtp('uid-after', 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+          language: EN_GB
+        })
       ).resolves.toEqual({
         status: 'otp-issued'
       })
@@ -590,25 +523,17 @@ describe('signin service', () => {
     it('starts the count again once the window has passed without a lockout', async () => {
       build()
       for (let i = 0; i < MAX_REQUESTS; i++) {
-        await requestOtp(
-          `uid-${i}`,
-          'a@b.com',
-          TRANSPORT.EMAIL,
-          PURPOSE.SIGNIN_VERIFY_EMAIL,
-          { language: EN_GB }
-        )
+        await requestOtp(`uid-${i}`, 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+          language: EN_GB
+        })
       }
 
       ageCounter('a@b.com', TWO_HOURS_MS)
 
       await expect(
-        requestOtp(
-          'uid-after',
-          'a@b.com',
-          TRANSPORT.EMAIL,
-          PURPOSE.SIGNIN_VERIFY_EMAIL,
-          { language: EN_GB }
-        )
+        requestOtp('uid-after', 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+          language: EN_GB
+        })
       ).resolves.toEqual({
         status: 'otp-issued'
       })
@@ -618,25 +543,17 @@ describe('signin service', () => {
     it('keeps counting within the window when it has not elapsed', async () => {
       build()
       for (let i = 0; i < MAX_REQUESTS; i++) {
-        await requestOtp(
-          `uid-${i}`,
-          'a@b.com',
-          TRANSPORT.EMAIL,
-          PURPOSE.SIGNIN_VERIFY_EMAIL,
-          { language: EN_GB }
-        )
+        await requestOtp(`uid-${i}`, 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+          language: EN_GB
+        })
       }
 
       ageCounter('a@b.com', TWO_HOURS_MS - 60_000) // a minute of window left
 
       await expect(
-        requestOtp(
-          'uid-over',
-          'a@b.com',
-          TRANSPORT.EMAIL,
-          PURPOSE.SIGNIN_VERIFY_EMAIL,
-          { language: EN_GB }
-        )
+        requestOtp('uid-over', 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+          language: EN_GB
+        })
       ).resolves.toEqual({
         status: 'locked-out',
         lockedUntil: expect.any(String)
@@ -665,13 +582,9 @@ describe('signin service', () => {
       expect(counters).toHaveLength(0)
       // the request that would have locked the address now gets a code
       await expect(
-        requestOtp(
-          'uid-next',
-          'a@b.com',
-          TRANSPORT.EMAIL,
-          PURPOSE.SIGNIN_VERIFY_EMAIL,
-          { language: EN_GB }
-        )
+        requestOtp('uid-next', 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+          language: EN_GB
+        })
       ).resolves.toEqual({
         status: 'otp-issued'
       })
@@ -696,13 +609,9 @@ describe('signin service', () => {
 
       expect(counters).toHaveLength(0)
       await expect(
-        requestOtp(
-          'uid-next',
-          'a@b.com',
-          TRANSPORT.EMAIL,
-          PURPOSE.SIGNIN_VERIFY_EMAIL,
-          { language: EN_GB }
-        )
+        requestOtp('uid-next', 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+          language: EN_GB
+        })
       ).resolves.toEqual({
         status: 'otp-issued'
       })
@@ -737,20 +646,15 @@ describe('signin service', () => {
       // lands owns the lockout, and only it writes the audit record
       build()
       for (let i = 0; i < MAX_REQUESTS; i++) {
-        await requestOtp(
-          `uid-${i}`,
-          'a@b.com',
-          TRANSPORT.EMAIL,
-          PURPOSE.SIGNIN_VERIFY_EMAIL,
-          { language: EN_GB }
-        )
+        await requestOtp(`uid-${i}`, 'a@b.com', PURPOSE.SIGNIN_VERIFY_EMAIL, {
+          language: EN_GB
+        })
       }
       jest.mocked(otpLockoutsRepository.update).mockResolvedValue(false)
 
       const result = await requestOtp(
         'uid-over',
         'a@b.com',
-        TRANSPORT.EMAIL,
         PURPOSE.SIGNIN_VERIFY_EMAIL,
         { language: EN_GB }
       )

@@ -2,7 +2,7 @@ import { setUserId } from '@defra/forms-common'
 import { IdentityRecoveryNotMatchedReason } from '@defra/forms-model'
 
 import { config } from '~/src/config/index.js'
-import { PURPOSE, STATUS, TRANSPORT } from '~/src/constants.js'
+import { PURPOSE, STATUS } from '~/src/constants.js'
 import { logger } from '~/src/helpers/logging/logger.js'
 import {
   auditAccountRecovered,
@@ -16,7 +16,6 @@ import { endAccountSessions } from '~/src/repositories/oidc-repository.js'
 import * as otpsRepository from '~/src/repositories/otps-repository.js'
 import { applyEmailChange } from '~/src/services/account-service.js'
 import { checkCode, issueCode } from '~/src/services/otp-service.js'
-import { isTestAddress } from '~/src/services/test-otp-service.js'
 
 const OTP_TTL_SECONDS = config.get('otp.ttlSeconds')
 
@@ -34,12 +33,6 @@ const OTP_TTL_SECONDS = config.get('otp.ttlSeconds')
 //
 // The account is never named by the caller: it is found from the email
 // address in the first step and read from the OTP records after that.
-
-/**
- * @typedef {object} MessageOptions
- * @property {string} language - the language for the messages
- * @property {string} [serviceName] - the name of the form, for the messages
- */
 
 /**
  * Converts a phone number to E.164. Ofcom test numbers are accepted here, so
@@ -64,21 +57,10 @@ function toE164(phone) {
  * @param {MessageOptions} options
  */
 async function issuePhoneCode(uid, phone, account, options) {
-  const testAccountEmail = isTestAddress(account.email)
-    ? account.email
-    : undefined
-
-  const result = await issueCode({
-    uid,
-    purpose: PURPOSE.RECOVERY_VERIFY_PHONE,
-    target: phone,
-    transport: TRANSPORT.SMS,
-    accountId: account._id,
-    language: options.language,
-    serviceName: options.serviceName,
-    auditEmail: account.email,
-    testAccountEmail
-  })
+  const result = await issueCode(
+    { uid, purpose: PURPOSE.RECOVERY_VERIFY_PHONE, target: phone, account },
+    options
+  )
 
   if (result.status === STATUS.LOCKED_OUT) {
     return result
@@ -262,15 +244,10 @@ export async function requestRecoveryEmail({
     return { status: STATUS.ALREADY_IN_USE }
   }
 
-  const result = await issueCode({
-    uid,
-    purpose: PURPOSE.RECOVERY_VERIFY_EMAIL,
-    target: newEmail,
-    transport: TRANSPORT.EMAIL,
-    accountId: account._id,
-    language,
-    serviceName
-  })
+  const result = await issueCode(
+    { uid, purpose: PURPOSE.RECOVERY_VERIFY_EMAIL, target: newEmail, account },
+    { language, serviceName }
+  )
 
   if (result.status === STATUS.LOCKED_OUT) {
     return result
@@ -420,4 +397,5 @@ async function endOtherSessions(accountId) {
  * @import { WithId } from 'mongodb'
  * @import { AccountDocument } from '~/src/repositories/accounts-repository.js'
  * @import { EndedSession } from '~/src/repositories/oidc-repository.js'
+ * @import { MessageOptions } from '~/src/services/otp-service.js'
  */
