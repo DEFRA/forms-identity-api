@@ -177,7 +177,7 @@ export async function requestOtp(uid, email, transportType, purpose, options) {
  * @param {string} [options.serviceName]
  * @param {string} [options.auditEmail] - the account email for the OtpIssued record of an SMS code
  * @param {string} [options.testAccountEmail] - the test address to keep an SMS code under
- * @returns {Promise<{ status: 'locked-out', lockedUntil: string } | { status: 'otp-issued', requests: number }>}
+ * @returns {Promise<{ status: 'locked-out', lockedUntil: string } | { status: 'otp-issued' }>}
  */
 export async function issueCode({
   uid,
@@ -190,14 +190,16 @@ export async function issueCode({
   auditEmail = '',
   testAccountEmail
 }) {
-  const { lockedUntil, requests } = await claimOtpRequest(uid, purpose, target)
+  const claim = await claimOtpRequest(uid, purpose, target)
 
-  if (lockedUntil) {
+  if (claim.lockedUntil) {
     return {
       status: STATUS.LOCKED_OUT,
-      lockedUntil: lockedUntil.toISOString()
+      lockedUntil: claim.lockedUntil.toISOString()
     }
   }
+
+  const { requests } = claim
 
   const code = generateCode()
   const codeHash = await argon2.hash(code, CODE_HASH_OPTIONS)
@@ -247,7 +249,7 @@ export async function issueCode({
     })
   }
 
-  return { status: STATUS.OTP_ISSUED, requests }
+  return { status: STATUS.OTP_ISSUED }
 }
 
 /**
@@ -259,9 +261,9 @@ export async function issueCode({
  * @param {string} uid
  * @param {PurposeType} purpose - the purpose for which the OTP is requested
  * @param {string} target - lowercased email, or E.164 phone number
- * @returns {Promise<{ lockedUntil: Date | null, requests: number }>} when the
- * lockout lifts (null if not locked out), and the number of requests counted
- * in the current window
+ * @returns {Promise<ClaimResult>} when the lockout lifts if the address is
+ * locked out, otherwise the number of requests counted in the current window
+ * for the OtpIssued audit record
  */
 async function claimOtpRequest(uid, purpose, target) {
   const attempt = () =>
@@ -285,7 +287,7 @@ async function claimOtpRequest(uid, purpose, target) {
  * @param {PurposeType} purpose
  * @param {string} target
  * @param {ClientSession} session
- * @returns {Promise<{ lockedUntil: Date | null, requests: number }>}
+ * @returns {Promise<ClaimResult>}
  */
 async function claimOtpRequestInTransaction(uid, purpose, target, session) {
   const now = new Date()
@@ -295,7 +297,7 @@ async function claimOtpRequestInTransaction(uid, purpose, target, session) {
   // The address is locked. Refuse the request and leave the record as it
   // is, so that requests during a lockout keep the same unlock time
   if (existing?.lockedUntil && existing.lockedUntil.getTime() > now.getTime()) {
-    return { lockedUntil: existing.lockedUntil, requests: existing.requests }
+    return { lockedUntil: existing.lockedUntil }
   }
 
   if (existing && hasWindowElapsed(existing, now)) {
@@ -344,7 +346,7 @@ async function claimOtpRequestInTransaction(uid, purpose, target, session) {
     await auditOtpLockout(uid, purpose, target, lockedUntil)
   }
 
-  return { lockedUntil, requests: counter.requests }
+  return { lockedUntil }
 }
 
 /**
@@ -710,4 +712,5 @@ export async function findOtp(uid, purpose) {
  * @import { PurposeType, TransportType } from '~/src/constants.js'
  * @typedef {{ status: 'invalid' } | { status: 'invalid-code-format' } | { status: 'invalid-code-consumed-or-expired' } | { status: 'phone-required' } | { status: 'signed-in', accountId: string } | { status: 'valid' }} VerifyResult
  * @typedef {{ status: 'invalid' } | { status: 'invalid-phone' } | { status: 'signed-in', accountId: string }} CompleteResult
+ * @typedef {{ lockedUntil: Date } | { lockedUntil: null, requests: number }} ClaimResult
  */

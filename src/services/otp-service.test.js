@@ -2,22 +2,25 @@
 import { audit } from '@defra/cdp-auditing'
 import argon2 from 'argon2'
 
+import { config } from '~/src/config/index.js'
 import { CY, EN_GB, PURPOSE, TRANSPORT } from '~/src/constants.js'
 import { sendEmail, sendSms } from '~/src/lib/notify.js'
 import { client } from '~/src/mongo.js'
 import { findById } from '~/src/repositories/accounts-repository.js'
 import {
   findOne as lockoutFindOne,
-  incrementRequests
+  incrementRequests,
+  update as lockoutUpdate
 } from '~/src/repositories/otp-lockouts-repository.js'
 import { findOne, update } from '~/src/repositories/otps-repository.js'
-import { requestOtp, verifyOtp } from '~/src/services/otp-service.js'
+import { issueCode, requestOtp, verifyOtp } from '~/src/services/otp-service.js'
 import { createTransactionSession } from '~/test/helpers/transaction-session.js'
 
 jest.mock('~/src/repositories/accounts-repository.js')
 jest.mock('~/src/repositories/otps-repository.js')
 jest.mock('~/src/repositories/otp-lockouts-repository.js')
 jest.mock('~/src/lib/notify.js')
+jest.mock('~/src/messaging/publish.js')
 jest.mock('~/src/mongo.js', () => ({
   client: { startSession: jest.fn() }
 }))
@@ -242,6 +245,72 @@ describe('otp-service', () => {
         )
         expect(sendEmail).not.toHaveBeenCalled()
       })
+    })
+  })
+
+  describe('issueCode', () => {
+    const maxRequests = config.get('otp.lockout.maxRequests')
+
+    /** @type {Parameters<typeof issueCode>[0]} */
+    const options = {
+      uid,
+      purpose: PURPOSE.SIGNIN_VERIFY_EMAIL,
+      target: email,
+      transport: TRANSPORT.EMAIL,
+      language: EN_GB
+    }
+
+    beforeEach(() => {
+      // Replace the counter set up for every test with one for each case
+      jest.mocked(lockoutFindOne).mockReset()
+      jest.mocked(incrementRequests).mockReset()
+    })
+
+    it('should return only the status when the code is issued', async () => {
+      jest.mocked(lockoutFindOne).mockResolvedValueOnce(null)
+      // @ts-expect-error - partial mock of test data
+      jest.mocked(incrementRequests).mockResolvedValueOnce({ requests: 2 })
+
+      const result = await issueCode(options)
+
+      expect(result).toEqual({ status: 'otp-issued' })
+      expect(audit).toHaveBeenCalledWith(
+        expect.objectContaining({ event: 'OtpIssued', requestCount: '2' })
+      )
+    })
+
+    it('should return only the unlock time when the address is already locked out', async () => {
+      const lockedUntil = new Date(Date.now() + 60_000)
+      jest
+        .mocked(lockoutFindOne)
+        // @ts-expect-error - partial mock of test data
+        .mockResolvedValueOnce({ target: email, requests: 6, lockedUntil })
+
+      const result = await issueCode(options)
+
+      expect(result).toEqual({
+        status: 'locked-out',
+        lockedUntil: lockedUntil.toISOString()
+      })
+      expect(incrementRequests).not.toHaveBeenCalled()
+      expect(sendEmail).not.toHaveBeenCalled()
+    })
+
+    it('should return only the unlock time when the request reaches the lockout', async () => {
+      jest.mocked(lockoutFindOne).mockResolvedValueOnce(null)
+      jest
+        .mocked(incrementRequests)
+        // @ts-expect-error - partial mock of test data
+        .mockResolvedValueOnce({ requests: maxRequests + 1 })
+      jest.mocked(lockoutUpdate).mockResolvedValueOnce(true)
+
+      const result = await issueCode(options)
+
+      expect(result).toEqual({
+        status: 'locked-out',
+        lockedUntil: expect.any(String)
+      })
+      expect(sendEmail).not.toHaveBeenCalled()
     })
   })
 
