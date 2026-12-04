@@ -1,6 +1,6 @@
 import Boom from '@hapi/boom'
 
-import { PURPOSE, STATUS } from '~/src/constants.js'
+import { EN_GB, PURPOSE, STATUS } from '~/src/constants.js'
 import {
   auditAccountDeleted,
   auditEmailChanged,
@@ -11,6 +11,10 @@ import { normaliseMobile } from '~/src/lib/phone.js'
 import { rollback, runInTransaction } from '~/src/lib/transaction.js'
 import * as accountsRepository from '~/src/repositories/accounts-repository.js'
 import * as otpsRepository from '~/src/repositories/otps-repository.js'
+import {
+  sendEmailChangedToNewAddress,
+  sendEmailChangedToPreviousAddress
+} from '~/src/services/notice-service.js'
 import { clearRequestCount } from '~/src/services/otp-service.js'
 import { isTestAddress } from '~/src/services/test-otp-service.js'
 
@@ -34,13 +38,53 @@ async function consumeOtp(filter, session) {
 }
 
 /**
- * Updates the email address on an account. The account change, the spent OTP
- * records and the cleared request counts commit together, so none of them
- * is left behind if another fails.
+ * Updates the email address on an account (signed-in change email journey)
  * @param {string} uid
  * @param {string} id
+ * @param {string} [language] - the language of the email sent to the previous address
  */
-export async function updateEmail(uid, id) {
+export async function updateEmail(uid, id, language = EN_GB) {
+  const result = await applyEmailChange({
+    uid,
+    accountId: id,
+    phonePurpose: PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_PHONE,
+    emailPurpose: PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_EMAIL,
+    language,
+    audit: (change) =>
+      auditEmailChanged(change.accountId, change.oldEmail, change.newEmail)
+  })
+
+  return { status: result.status }
+}
+
+/**
+ * Changes the email address on an account to the address on the verified
+ * email OTP record. Shared by the signed-in change email journey and the
+ * account recovery journey, which differ only in their OTP purposes and in
+ * what they audit.
+ *
+ * Both records must be verified, not yet used, and for the same account.
+ * The account change, the spent OTP records, the cleared request counts for
+ * the phone number and the new address, and the audit commit together, so
+ * none of them is left behind if another fails. The new and previous
+ * addresses are told of the change only once it has committed.
+ * @param {object} options
+ * @param {string} options.uid
+ * @param {string} options.accountId
+ * @param {PurposeType} options.phonePurpose
+ * @param {PurposeType} options.emailPurpose
+ * @param {string} options.language - the language of the emails sent to the new and previous addresses
+ * @param {(change: EmailChange) => Promise<void>} options.audit - records the change, inside the transaction
+ * @returns {Promise<{ status: 'invalid' | 'same-as-current' | 'already-in-use' } | ({ status: 'valid' } & EmailChange)>}
+ */
+export async function applyEmailChange({
+  uid,
+  accountId,
+  phonePurpose,
+  emailPurpose,
+  language,
+  audit
+}) {
   // Set inside the transaction, and read afterwards to tell a duplicate that
   // rolled it back apart from other failures
   const attempted = { newEmail: /** @type {string | undefined} */ (undefined) }
@@ -51,10 +95,10 @@ export async function updateEmail(uid, id) {
       // Check we have the verified 'email' OTP record for the correct account
       const filterEmailOtp = {
         uid,
-        purpose: PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_EMAIL,
+        purpose: emailPurpose,
         verified: true,
         consumed: false,
-        accountId: id
+        accountId
       }
       const otpEmail = await otpsRepository.findOne(filterEmailOtp, session)
 
@@ -66,10 +110,10 @@ export async function updateEmail(uid, id) {
       // This is belt-and-braces as the UI enforces this too, but better to be safe here
       const filterPhoneOtp = {
         uid,
-        purpose: PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_PHONE,
+        purpose: phonePurpose,
         verified: true,
         consumed: false,
-        accountId: id
+        accountId
       }
       const otpPhone = await otpsRepository.findOne(filterPhoneOtp, session)
       if (!otpPhone) {
@@ -80,7 +124,7 @@ export async function updateEmail(uid, id) {
       attempted.newEmail = newEmail
 
       // Check the account exists
-      const account = await accountsRepository.findById(id, session)
+      const account = await accountsRepository.findById(accountId, session)
 
       if (!account) {
         return { status: STATUS.INVALID }
@@ -98,21 +142,24 @@ export async function updateEmail(uid, id) {
         updatedAt: new Date()
       }
 
-      await accountsRepository.update(id, accountUpdate, session)
+      await accountsRepository.update(accountId, accountUpdate, session)
       await consumeOtp(filterEmailOtp, session)
       await consumeOtp(filterPhoneOtp, session)
       // Clear any previous OTP requests from the same email/phone
       await clearRequestCount(otpPhone.target, session)
       await clearRequestCount(newEmail, session)
 
-      await auditEmailChanged(account._id, oldEmail, newEmail)
-
-      return {
-        status: STATUS.VALID,
+      /** @type {EmailChange} */
+      const change = {
         accountId: account._id,
         oldEmail,
-        newEmail
+        newEmail,
+        phone: otpPhone.target
       }
+
+      await audit(change)
+
+      return { status: STATUS.VALID, ...change }
     })
   } catch (err) {
     // A duplicate rolls the transaction back, so look for the account that
@@ -130,7 +177,12 @@ export async function updateEmail(uid, id) {
     return outcome
   }
 
-  return { status: STATUS.VALID }
+  await Promise.all([
+    sendEmailChangedToNewAddress(outcome.newEmail, language),
+    sendEmailChangedToPreviousAddress(outcome.oldEmail, language)
+  ])
+
+  return outcome
 }
 
 /**
@@ -277,6 +329,8 @@ export async function recordSignOut(id) {
 
 /**
  * @import { AccountDocument } from '~/src/repositories/accounts-repository.js'
+ * @import { PurposeType } from '~/src/constants.js'
  * @import { OtpDocument } from '~/src/repositories/otps-repository.js'
  * @import { ClientSession, Filter } from 'mongodb'
+ * @typedef {{ accountId: string, oldEmail: string, newEmail: string, phone: string }} EmailChange
  */

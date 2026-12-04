@@ -28,6 +28,10 @@ process.env.NOTIFY_OTP_SMS_ENGLISH_TEMPLATE_ID =
   'texteeee-eeee-eeee-eeee-eeeeeeeeeeee'
 process.env.NOTIFY_OTP_SMS_WELSH_TEMPLATE_ID =
   'textwwww-wwww-wwww-wwww-wwwwwwwwwwww'
+process.env.NOTIFY_EMAIL_CHANGED_ENGLISH_TEMPLATE_ID =
+  'changeee-eeee-eeee-eeee-eeeeeeeeeeee'
+process.env.NOTIFY_EMAIL_CHANGED_WELSH_TEMPLATE_ID =
+  'changeww-wwww-wwww-wwww-wwwwwwwwwwww'
 process.env.NOTIFY_REPLY_TO_ID = 'zzzzzzzz-zzzz-zzzz-zzzz-replytozzzzz'
 process.env.TRACING_HEADER = 'x-cdp-request-id'
 

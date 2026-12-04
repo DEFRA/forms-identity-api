@@ -62,5 +62,11 @@ describe('config', () => {
     expect(config.get('otp.notify.smsWelshTemplateId')).toBe(
       process.env.NOTIFY_OTP_SMS_WELSH_TEMPLATE_ID
     )
+    expect(config.get('otp.notify.emailChangedEnglishTemplateId')).toBe(
+      process.env.NOTIFY_EMAIL_CHANGED_ENGLISH_TEMPLATE_ID
+    )
+    expect(config.get('otp.notify.emailChangedWelshTemplateId')).toBe(
+      process.env.NOTIFY_EMAIL_CHANGED_WELSH_TEMPLATE_ID
+    )
   })
 })

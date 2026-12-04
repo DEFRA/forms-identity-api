@@ -146,7 +146,6 @@ describe('POST /otp/request serviceName validation', () => {
     expect(requestOtp).toHaveBeenCalledWith(
       'uid-1',
       'user@example.com',
-      TRANSPORT.EMAIL,
       PURPOSE.SIGNIN_VERIFY_EMAIL,
       expect.objectContaining({ serviceName: expected })
     )
@@ -163,7 +162,6 @@ describe('POST /otp/request serviceName validation', () => {
     expect(requestOtp).toHaveBeenCalledWith(
       'uid-1',
       'user@example.com',
-      TRANSPORT.EMAIL,
       PURPOSE.SIGNIN_VERIFY_EMAIL,
       expect.objectContaining({ serviceName: 'a'.repeat(150) })
     )
