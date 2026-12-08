@@ -91,76 +91,13 @@ export async function applyEmailChange({
 
   let outcome
   try {
-    outcome = await runInTransaction(async (session) => {
-      // Check we have the verified 'email' OTP record for the correct account
-      const filterEmailOtp = {
-        uid,
-        purpose: emailPurpose,
-        verified: true,
-        consumed: false,
-        accountId
-      }
-      const otpEmail = await otpsRepository.findOne(filterEmailOtp, session)
-
-      if (!otpEmail) {
-        return { status: STATUS.INVALID }
-      }
-
-      // Check we have the verified 'phone' OTP record for the correct account
-      // This is belt-and-braces as the UI enforces this too, but better to be safe here
-      const filterPhoneOtp = {
-        uid,
-        purpose: phonePurpose,
-        verified: true,
-        consumed: false,
-        accountId
-      }
-      const otpPhone = await otpsRepository.findOne(filterPhoneOtp, session)
-      if (!otpPhone) {
-        return { status: STATUS.INVALID }
-      }
-
-      const newEmail = otpEmail.target.toLowerCase()
-      attempted.newEmail = newEmail
-
-      // Check the account exists
-      const account = await accountsRepository.findById(accountId, session)
-
-      if (!account) {
-        return { status: STATUS.INVALID }
-      }
-
-      const oldEmail = account.email
-
-      if (oldEmail === newEmail) {
-        return { status: STATUS.SAME_AS_CURRENT }
-      }
-
-      /** @type {Partial<AccountDocument>} */
-      const accountUpdate = {
-        email: newEmail,
-        updatedAt: new Date()
-      }
-
-      await accountsRepository.update(accountId, accountUpdate, session)
-      await consumeOtp(filterEmailOtp, session)
-      await consumeOtp(filterPhoneOtp, session)
-      // Clear any previous OTP requests from the same email/phone
-      await clearRequestCount(otpPhone.target, session)
-      await clearRequestCount(newEmail, session)
-
-      /** @type {EmailChange} */
-      const change = {
-        accountId: account._id,
-        oldEmail,
-        newEmail,
-        phone: otpPhone.target
-      }
-
-      await audit(change)
-
-      return { status: STATUS.VALID, ...change }
-    })
+    outcome = await runInTransaction((session) =>
+      changeEmailInTransaction(
+        { uid, accountId, phonePurpose, emailPurpose, audit },
+        attempted,
+        session
+      )
+    )
   } catch (err) {
     // A duplicate rolls the transaction back, so look for the account that
     // holds the address only now it has finished
@@ -183,6 +120,95 @@ export async function applyEmailChange({
   ])
 
   return outcome
+}
+
+/**
+ * The part of an email change that runs inside the transaction: checks the
+ * two OTP records and the account, then writes the change, spends the OTP
+ * records, clears the request counts and audits.
+ * @param {object} options
+ * @param {string} options.uid
+ * @param {string} options.accountId
+ * @param {PurposeType} options.phonePurpose
+ * @param {PurposeType} options.emailPurpose
+ * @param {(change: EmailChange) => Promise<void>} options.audit - records the change, inside the transaction
+ * @param {{ newEmail: string | undefined }} attempted - given the new address once it is known, for the caller to read if the transaction fails
+ * @param {ClientSession} session
+ * @returns {Promise<{ status: 'invalid' | 'same-as-current' } | ({ status: 'valid' } & EmailChange)>}
+ */
+async function changeEmailInTransaction(
+  { uid, accountId, phonePurpose, emailPurpose, audit },
+  attempted,
+  session
+) {
+  // Check we have the verified 'email' OTP record for the correct account
+  const filterEmailOtp = {
+    uid,
+    purpose: emailPurpose,
+    verified: true,
+    consumed: false,
+    accountId
+  }
+  const otpEmail = await otpsRepository.findOne(filterEmailOtp, session)
+
+  if (!otpEmail) {
+    return { status: STATUS.INVALID }
+  }
+
+  // Check we have the verified 'phone' OTP record for the correct account
+  // This is belt-and-braces as the UI enforces this too, but better to be safe here
+  const filterPhoneOtp = {
+    uid,
+    purpose: phonePurpose,
+    verified: true,
+    consumed: false,
+    accountId
+  }
+  const otpPhone = await otpsRepository.findOne(filterPhoneOtp, session)
+  if (!otpPhone) {
+    return { status: STATUS.INVALID }
+  }
+
+  const newEmail = otpEmail.target.toLowerCase()
+  attempted.newEmail = newEmail
+
+  // Check the account exists
+  const account = await accountsRepository.findById(accountId, session)
+
+  if (!account) {
+    return { status: STATUS.INVALID }
+  }
+
+  const oldEmail = account.email
+
+  if (oldEmail === newEmail) {
+    return { status: STATUS.SAME_AS_CURRENT }
+  }
+
+  /** @type {Partial<AccountDocument>} */
+  const accountUpdate = {
+    email: newEmail,
+    updatedAt: new Date()
+  }
+
+  await accountsRepository.update(accountId, accountUpdate, session)
+  await consumeOtp(filterEmailOtp, session)
+  await consumeOtp(filterPhoneOtp, session)
+  // Clear any previous OTP requests from the same email/phone
+  await clearRequestCount(otpPhone.target, session)
+  await clearRequestCount(newEmail, session)
+
+  /** @type {EmailChange} */
+  const change = {
+    accountId: account._id,
+    oldEmail,
+    newEmail,
+    phone: otpPhone.target
+  }
+
+  await audit(change)
+
+  return { status: STATUS.VALID, ...change }
 }
 
 /**

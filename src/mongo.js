@@ -188,9 +188,11 @@ export async function createIndexes(database) {
   }
   // ending every session of an account (account recovery) finds the
   // artifacts by account
-  for (const name of ACCOUNT_COLLECTION_NAMES) {
-    await database.collection(name).createIndex({ 'payload.accountId': 1 }, {})
-  }
+  await Promise.all(
+    ACCOUNT_COLLECTION_NAMES.map((name) =>
+      database.collection(name).createIndex({ 'payload.accountId': 1 }, {})
+    )
+  )
 }
 
 /**
