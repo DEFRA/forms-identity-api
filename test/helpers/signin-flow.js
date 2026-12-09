@@ -37,7 +37,7 @@ function lastSentCode() {
  * argon2 hash), so tests read it from the mock.
  */
 export function setupSigninFlow() {
-  /** @type {import('mongodb-memory-server').MongoMemoryReplSet} */
+  /** @type {import('mongodb-memory-server').MongoMemoryServer} */
   let mongod
   /** @type {import('@hapi/hapi').Server} */
   let server
