@@ -1,3 +1,5 @@
+import os from 'node:os'
+
 import { MongoClient } from 'mongodb'
 
 import { config } from '~/src/config/index.js'
@@ -75,6 +77,9 @@ export async function prepareDb(logger) {
   client = await MongoClient.connect(mongoUri, {
     retryWrites: false,
     readPreference: 'primary',
+    // The driver otherwise loads os with a dynamic import(), which fails in
+    // jest's vm sandbox and leaves the handshake without client metadata
+    runtimeAdapters: { os },
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- secureContext can be undefined in non-production
     ...(isSecureContextEnabled && secureContext && { secureContext })
   })
@@ -133,38 +138,39 @@ export async function createIndexes(database) {
     {
       unique: true,
       partialFilterExpression: { status: 'active' }
-    }
+    },
+    undefined
   )
 
   await database
     .collection(OTPS_COLLECTION_NAME)
-    .createIndex({ uid: 1, purpose: 1 }, { unique: true })
+    .createIndex({ uid: 1, purpose: 1 }, { unique: true }, undefined)
   await database
     .collection(OTPS_COLLECTION_NAME)
-    .createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 })
+    .createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 }, undefined)
 
   await database
     .collection(OTP_LOCKOUTS_COLLECTION_NAME)
-    .createIndex({ target: 1 }, { unique: true })
+    .createIndex({ target: 1 }, { unique: true }, undefined)
   await database
     .collection(OTP_LOCKOUTS_COLLECTION_NAME)
-    .createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 })
+    .createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 }, undefined)
 
   // one record per test address and purpose, so a new code replaces the
   // earlier one for that purpose
   await database
     .collection(TEST_OTPS_COLLECTION_NAME)
-    .createIndex({ target: 1, purpose: 1 }, { unique: true })
+    .createIndex({ target: 1, purpose: 1 }, { unique: true }, undefined)
   // expireAt is the expiry of the code itself, so Mongo deletes the plain
   // text when the code can no longer sign anyone in
   await database
     .collection(TEST_OTPS_COLLECTION_NAME)
-    .createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 })
+    .createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 }, undefined)
 
   for (const name of OIDC_COLLECTION_NAMES) {
     await database
       .collection(name)
-      .createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 })
+      .createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 }, undefined)
   }
   // oidc-provider payloads are stored under a `payload` field, so lookups by
   // uid/grantId target the nested keys
@@ -172,9 +178,9 @@ export async function createIndexes(database) {
   // failing on rather than quietly storing twice
   await database
     .collection('session')
-    .createIndex({ 'payload.uid': 1 }, { unique: true })
+    .createIndex({ 'payload.uid': 1 }, { unique: true }, undefined)
   for (const name of GRANTABLE_COLLECTION_NAMES) {
-    await database.collection(name).createIndex({ 'payload.grantId': 1 }, {})
+    await database.collection(name).createIndex({ 'payload.grantId': 1 })
   }
 }
 
