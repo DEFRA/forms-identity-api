@@ -1,5 +1,4 @@
 import { config } from '~/src/config/index.js'
-import { CY } from '~/src/constants.js'
 import { logger } from '~/src/helpers/logging/logger.js'
 import {
   getEmailChangedNewAddressContent,
@@ -8,11 +7,10 @@ import {
 import { sendEmail } from '~/src/lib/notify.js'
 import { isTestAddress } from '~/src/services/test-otp-service.js'
 
-const EMAIL_CHANGED_ENGLISH_TEMPLATE_ID = config.get(
-  'otp.notify.emailChangedEnglishTemplateId'
-)
-const EMAIL_CHANGED_WELSH_TEMPLATE_ID = config.get(
-  'otp.notify.emailChangedWelshTemplateId'
+// One template serves every language: it holds only ((subject)) and
+// ((content)), and the text sent in them is in the language of the journey
+const EMAIL_CHANGED_TEMPLATE_ID = config.get(
+  'otp.notify.emailChangedTemplateId'
 )
 
 /**
@@ -28,7 +26,6 @@ const EMAIL_CHANGED_WELSH_TEMPLATE_ID = config.get(
 export async function sendEmailChangedToNewAddress(email, language) {
   await sendEmailChangedEmail(
     email,
-    language,
     getEmailChangedNewAddressContent(language),
     'failed to tell the new email address of the change'
   )
@@ -47,7 +44,6 @@ export async function sendEmailChangedToNewAddress(email, language) {
 export async function sendEmailChangedToPreviousAddress(email, language) {
   await sendEmailChangedEmail(
     email,
-    language,
     getEmailChangedPreviousAddressContent(language),
     'failed to tell the previous email address of the change'
   )
@@ -57,22 +53,16 @@ export async function sendEmailChangedToPreviousAddress(email, language) {
  * Sends an email about a change of email address through the email-changed
  * Notify template, which must contain ((subject)) and ((content)).
  * @param {string} email - recipient
- * @param {string} language - the language of the journey that made the change
- * @param {NoticeContent} notice - the subject and body to send
+ * @param {NoticeContent} notice - the subject and body to send, already in the language of the journey
  * @param {string} failureMessage - logged when the email cannot be sent
  */
-async function sendEmailChangedEmail(email, language, notice, failureMessage) {
+async function sendEmailChangedEmail(email, notice, failureMessage) {
   if (isTestAddress(email)) {
     return
   }
 
-  const templateId =
-    language === CY
-      ? EMAIL_CHANGED_WELSH_TEMPLATE_ID
-      : EMAIL_CHANGED_ENGLISH_TEMPLATE_ID
-
   try {
-    await sendEmail(templateId, email, {
+    await sendEmail(EMAIL_CHANGED_TEMPLATE_ID, email, {
       subject: notice.subject,
       content: notice.content
     })

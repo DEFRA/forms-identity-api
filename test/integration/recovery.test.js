@@ -145,12 +145,12 @@ describe('account recovery', () => {
 
     // the new and previous addresses are told of the change
     expect(sendEmail).toHaveBeenCalledWith(
-      process.env.NOTIFY_EMAIL_CHANGED_ENGLISH_TEMPLATE_ID,
+      process.env.NOTIFY_EMAIL_CHANGED_TEMPLATE_ID,
       NEW_EMAIL,
       getEmailChangedNewAddressContent('en-GB')
     )
     expect(sendEmail).toHaveBeenCalledWith(
-      process.env.NOTIFY_EMAIL_CHANGED_ENGLISH_TEMPLATE_ID,
+      process.env.NOTIFY_EMAIL_CHANGED_TEMPLATE_ID,
       OLD_EMAIL,
       getEmailChangedPreviousAddressContent('en-GB')
     )

@@ -16,7 +16,7 @@ describe('notice service', () => {
       await sendEmailChangedToNewAddress('new@example.com', 'en-GB')
 
       expect(sendEmail).toHaveBeenCalledWith(
-        process.env.NOTIFY_EMAIL_CHANGED_ENGLISH_TEMPLATE_ID,
+        process.env.NOTIFY_EMAIL_CHANGED_TEMPLATE_ID,
         'new@example.com',
         {
           subject: 'Your email address has been changed',
@@ -31,7 +31,7 @@ describe('notice service', () => {
       await sendEmailChangedToNewAddress('new@example.com', 'cy')
 
       expect(sendEmail).toHaveBeenCalledWith(
-        process.env.NOTIFY_EMAIL_CHANGED_WELSH_TEMPLATE_ID,
+        process.env.NOTIFY_EMAIL_CHANGED_TEMPLATE_ID,
         'new@example.com',
         {
           subject: "Mae eich cyfeiriad e-bost wedi'i newid",
@@ -65,7 +65,7 @@ describe('notice service', () => {
       await sendEmailChangedToPreviousAddress('old@example.com', 'en-GB')
 
       expect(sendEmail).toHaveBeenCalledWith(
-        process.env.NOTIFY_EMAIL_CHANGED_ENGLISH_TEMPLATE_ID,
+        process.env.NOTIFY_EMAIL_CHANGED_TEMPLATE_ID,
         'old@example.com',
         {
           subject: 'Your email address has been changed',
@@ -80,7 +80,7 @@ describe('notice service', () => {
       await sendEmailChangedToPreviousAddress('old@example.com', 'cy')
 
       expect(sendEmail).toHaveBeenCalledWith(
-        process.env.NOTIFY_EMAIL_CHANGED_WELSH_TEMPLATE_ID,
+        process.env.NOTIFY_EMAIL_CHANGED_TEMPLATE_ID,
         'old@example.com',
         {
           subject: "Mae eich cyfeiriad e-bost wedi'i newid",

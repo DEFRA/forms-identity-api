@@ -221,18 +221,11 @@ export const config = convict({
         env: 'NOTIFY_OTP_SMS_WELSH_TEMPLATE_ID'
       },
       /** @type {SchemaObj<string>} */
-      emailChangedEnglishTemplateId: {
-        doc: 'GOV.UK Notify template id for the English emails sent to the new and previous email addresses when the email address on an account is changed (must contain ((subject)) and ((content)))',
-        format: String,
+      emailChangedTemplateId: {
+        doc: 'GOV.UK Notify template id for the emails sent to the new and previous email addresses when the email address on an account is changed, in every language (must contain only ((subject)) and ((content)), which the service fills in the language of the journey)',
+        format: nonEmptyString,
         default: /** @type {string | null} */ (null),
-        env: 'NOTIFY_EMAIL_CHANGED_ENGLISH_TEMPLATE_ID'
-      },
-      /** @type {SchemaObj<string>} */
-      emailChangedWelshTemplateId: {
-        doc: 'GOV.UK Notify template id for the Welsh emails sent to the new and previous email addresses when the email address on an account is changed (must contain ((subject)) and ((content)))',
-        format: String,
-        default: /** @type {string | null} */ (null),
-        env: 'NOTIFY_EMAIL_CHANGED_WELSH_TEMPLATE_ID'
+        env: 'NOTIFY_EMAIL_CHANGED_TEMPLATE_ID'
       }
     }
   },
