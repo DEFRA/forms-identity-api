@@ -219,6 +219,13 @@ export const config = convict({
         format: String,
         default: /** @type {string | null} */ (null),
         env: 'NOTIFY_OTP_SMS_WELSH_TEMPLATE_ID'
+      },
+      /** @type {SchemaObj<string>} */
+      emailChangedTemplateId: {
+        doc: 'GOV.UK Notify template id for the emails sent to the new and previous email addresses when the email address on an account is changed, in every language (must contain only ((subject)) and ((content)), which the service fills in the language of the journey)',
+        format: nonEmptyString,
+        default: /** @type {string | null} */ (null),
+        env: 'NOTIFY_EMAIL_CHANGED_TEMPLATE_ID'
       }
     }
   },

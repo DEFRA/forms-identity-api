@@ -3,10 +3,12 @@ import Joi from 'joi'
 
 import {
   accountDeletionEventMapper,
+  accountRecoveredEventMapper,
   emailAddressUpdatedEventMapper,
   incorrectCodeEnteredEventMapper,
   incorrectCodeLockoutEventMapper,
   phoneNumberUpdatedEventMapper,
+  recoveryDetailsNotMatchedEventMapper,
   registrationEventMapper,
   signOutEventMapper,
   successfulSignInEventMapper,
@@ -151,6 +153,32 @@ export async function publishEmailAddressUpdatedEvent(
 }
 
 /**
+ * Publish account recovered event
+ * @param {string} uid
+ * @param {string} accountId
+ * @param {string} phone
+ * @param {string} oldEmail
+ * @param {string} newEmail
+ */
+export async function publishAccountRecoveredEvent(
+  uid,
+  accountId,
+  phone,
+  oldEmail,
+  newEmail
+) {
+  const auditMessage = accountRecoveredEventMapper(
+    uid,
+    accountId,
+    phone,
+    oldEmail,
+    newEmail
+  )
+
+  return validateAndPublishEvent(auditMessage)
+}
+
+/**
  * Publish phone number updated event
  * @param {string} accountId
  * @param {string} email
@@ -174,6 +202,17 @@ export async function publishPhoneNumberUpdatedEvent(
 }
 
 /**
- * @import { AuditMessage } from '@defra/forms-model'
+ * Publish recovery details not matched event
+ * @param {string} uid
+ * @param {IdentityRecoveryNotMatchedReason} reason
+ */
+export async function publishRecoveryDetailsNotMatchedEvent(uid, reason) {
+  const auditMessage = recoveryDetailsNotMatchedEventMapper(uid, reason)
+
+  return validateAndPublishEvent(auditMessage)
+}
+
+/**
+ * @import { AuditMessage, IdentityRecoveryNotMatchedReason } from '@defra/forms-model'
  * @import { PurposeType } from '~/src/constants.js'
  */

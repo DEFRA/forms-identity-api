@@ -2,22 +2,27 @@
 import { audit } from '@defra/cdp-auditing'
 import argon2 from 'argon2'
 
-import { CY, EN_GB, PURPOSE, TRANSPORT } from '~/src/constants.js'
+import { config } from '~/src/config/index.js'
+import { CY, EN_GB, PURPOSE, TEST_EMAIL_DOMAIN } from '~/src/constants.js'
 import { sendEmail, sendSms } from '~/src/lib/notify.js'
 import { client } from '~/src/mongo.js'
 import { findById } from '~/src/repositories/accounts-repository.js'
 import {
   findOne as lockoutFindOne,
-  incrementRequests
+  incrementRequests,
+  update as lockoutUpdate
 } from '~/src/repositories/otp-lockouts-repository.js'
-import { findOne, update } from '~/src/repositories/otps-repository.js'
-import { requestOtp, verifyOtp } from '~/src/services/otp-service.js'
+import { findOne, update, upsert } from '~/src/repositories/otps-repository.js'
+import { upsert as testOtpUpsert } from '~/src/repositories/test-otps-repository.js'
+import { issueCode, requestOtp, verifyOtp } from '~/src/services/otp-service.js'
 import { createTransactionSession } from '~/test/helpers/transaction-session.js'
 
 jest.mock('~/src/repositories/accounts-repository.js')
 jest.mock('~/src/repositories/otps-repository.js')
 jest.mock('~/src/repositories/otp-lockouts-repository.js')
+jest.mock('~/src/repositories/test-otps-repository.js')
 jest.mock('~/src/lib/notify.js')
+jest.mock('~/src/messaging/publish.js')
 jest.mock('~/src/mongo.js', () => ({
   client: { startSession: jest.fn() }
 }))
@@ -47,13 +52,10 @@ describe('otp-service', () => {
     it('should throw if no account for purpose of ACCOUNT_', async () => {
       jest.mocked(findById).mockResolvedValueOnce(null)
       await expect(
-        requestOtp(
-          uid,
-          email,
-          TRANSPORT.EMAIL,
-          PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_EMAIL,
-          { language: EN_GB, accountId }
-        )
+        requestOtp(uid, email, PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_EMAIL, {
+          language: EN_GB,
+          accountId
+        })
       ).rejects.toThrow('Bad Request')
     })
 
@@ -61,13 +63,10 @@ describe('otp-service', () => {
       // @ts-expect-error - partial mock of test data
       jest.mocked(findById).mockResolvedValueOnce({ phone: '+447507123456' })
       await expect(
-        requestOtp(
-          uid,
-          '',
-          TRANSPORT.EMAIL,
-          PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_EMAIL,
-          { language: EN_GB, accountId }
-        )
+        requestOtp(uid, '', PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_EMAIL, {
+          language: EN_GB,
+          accountId
+        })
       ).rejects.toThrow('Bad Request')
     })
 
@@ -76,13 +75,13 @@ describe('otp-service', () => {
         .mocked(findById)
         // @ts-expect-error - partial mock of test data
         .mockResolvedValueOnce({
+          _id: accountId,
           phone: '+447507123456',
           email: 'test-email@test.com'
         })
       await requestOtp(
         uid,
         'test-email@test.com',
-        TRANSPORT.EMAIL,
         PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_EMAIL,
         { language: EN_GB, accountId }
       )
@@ -99,7 +98,10 @@ describe('otp-service', () => {
       expect(audit).toHaveBeenCalledWith({
         event: 'OtpIssued',
         email: 'test-email@test.com',
-        uid: 'uid-1'
+        uid: 'uid-1',
+        purpose: PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_EMAIL,
+        accountId,
+        requestCount: expect.any(String)
       })
     })
 
@@ -108,16 +110,14 @@ describe('otp-service', () => {
         .mocked(findById)
         // @ts-expect-error - partial mock of test data
         .mockResolvedValueOnce({
+          _id: accountId,
           phone: '+447507123456',
           email: 'test-email@test.com'
         })
-      await requestOtp(
-        uid,
-        '',
-        TRANSPORT.SMS,
-        PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_PHONE,
-        { language: EN_GB, accountId }
-      )
+      await requestOtp(uid, '', PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_PHONE, {
+        language: EN_GB,
+        accountId
+      })
       expect(sendSms).toHaveBeenCalledWith(
         process.env.NOTIFY_OTP_SMS_ENGLISH_TEMPLATE_ID,
         '+447507123456',
@@ -132,7 +132,10 @@ describe('otp-service', () => {
         event: 'OtpIssued',
         email: 'test-email@test.com',
         phone: '+447507123456',
-        uid: 'uid-1'
+        uid: 'uid-1',
+        purpose: PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_PHONE,
+        accountId,
+        requestCount: expect.any(String)
       })
     })
 
@@ -144,7 +147,6 @@ describe('otp-service', () => {
       await requestOtp(
         uid,
         'test-email@test.com',
-        TRANSPORT.EMAIL,
         PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_EMAIL,
         { language: EN_GB, accountId, serviceName: 'Apply for a licence' }
       )
@@ -169,7 +171,6 @@ describe('otp-service', () => {
         await requestOtp(
           uid,
           'test-email@test.com',
-          TRANSPORT.EMAIL,
           PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_EMAIL,
           { language: CY, accountId }
         )
@@ -193,7 +194,6 @@ describe('otp-service', () => {
         await requestOtp(
           uid,
           'test-email@test.com',
-          TRANSPORT.EMAIL,
           PURPOSE.ACCOUNT_DELETE_ACCOUNT_VERIFY_EMAIL,
           { language: CY, accountId, serviceName: 'Gwneud cais am drwydded' }
         )
@@ -217,13 +217,10 @@ describe('otp-service', () => {
             phone: '+447507123456',
             email: 'test-email@test.com'
           })
-        await requestOtp(
-          uid,
-          '',
-          TRANSPORT.SMS,
-          PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_PHONE,
-          { language: CY, accountId }
-        )
+        await requestOtp(uid, '', PURPOSE.ACCOUNT_CHANGE_EMAIL_VERIFY_PHONE, {
+          language: CY,
+          accountId
+        })
         expect(sendSms).toHaveBeenCalledWith(
           process.env.NOTIFY_OTP_SMS_WELSH_TEMPLATE_ID,
           '+447507123456',
@@ -236,6 +233,130 @@ describe('otp-service', () => {
         )
         expect(sendEmail).not.toHaveBeenCalled()
       })
+    })
+  })
+
+  describe('issueCode', () => {
+    const maxRequests = config.get('otp.lockout.maxRequests')
+
+    /** @type {Parameters<typeof issueCode>[0]} */
+    const request = {
+      uid,
+      purpose: PURPOSE.SIGNIN_VERIFY_EMAIL,
+      target: email
+    }
+    const messageOptions = { language: EN_GB }
+
+    const phone = '+447700900123'
+
+    /**
+     * @param {string} accountEmail
+     * @returns {Parameters<typeof issueCode>[0]}
+     */
+    const phoneRequest = (accountEmail) => ({
+      uid,
+      purpose: PURPOSE.RECOVERY_VERIFY_PHONE,
+      target: phone,
+      account: /** @type {WithId<AccountDocument>} */ ({
+        _id: accountId,
+        email: accountEmail,
+        phone
+      })
+    })
+
+    beforeEach(() => {
+      // Replace the counter set up for every test with one for each case
+      jest.mocked(lockoutFindOne).mockReset()
+      jest.mocked(incrementRequests).mockReset()
+    })
+
+    it('should return only the status when the code is issued', async () => {
+      jest.mocked(lockoutFindOne).mockResolvedValueOnce(null)
+      // @ts-expect-error - partial mock of test data
+      jest.mocked(incrementRequests).mockResolvedValueOnce({ requests: 2 })
+
+      const result = await issueCode(request, messageOptions)
+
+      expect(result).toEqual({ status: 'otp-issued' })
+      expect(audit).toHaveBeenCalledWith(
+        expect.objectContaining({ event: 'OtpIssued', requestCount: '2' })
+      )
+    })
+
+    it('should return only the unlock time when the address is already locked out', async () => {
+      const lockedUntil = new Date(Date.now() + 60_000)
+      jest
+        .mocked(lockoutFindOne)
+        // @ts-expect-error - partial mock of test data
+        .mockResolvedValueOnce({ target: email, requests: 6, lockedUntil })
+
+      const result = await issueCode(request, messageOptions)
+
+      expect(result).toEqual({
+        status: 'locked-out',
+        lockedUntil: lockedUntil.toISOString()
+      })
+      expect(incrementRequests).not.toHaveBeenCalled()
+      expect(sendEmail).not.toHaveBeenCalled()
+    })
+
+    it('should return only the unlock time when the request reaches the lockout', async () => {
+      jest.mocked(lockoutFindOne).mockResolvedValueOnce(null)
+      jest
+        .mocked(incrementRequests)
+        // @ts-expect-error - partial mock of test data
+        .mockResolvedValueOnce({ requests: maxRequests + 1 })
+      jest.mocked(lockoutUpdate).mockResolvedValueOnce(true)
+
+      const result = await issueCode(request, messageOptions)
+
+      expect(result).toEqual({
+        status: 'locked-out',
+        lockedUntil: expect.any(String)
+      })
+      expect(sendEmail).not.toHaveBeenCalled()
+    })
+
+    it('should send an SMS code for an SMS purpose and audit the account', async () => {
+      jest.mocked(lockoutFindOne).mockResolvedValueOnce(null)
+      // @ts-expect-error - partial mock of test data
+      jest.mocked(incrementRequests).mockResolvedValueOnce({ requests: 1 })
+
+      await issueCode(phoneRequest('citizen@example.com'), messageOptions)
+
+      expect(sendSms).toHaveBeenCalledWith(
+        process.env.NOTIFY_OTP_SMS_ENGLISH_TEMPLATE_ID,
+        phone,
+        expect.objectContaining({ code: expect.any(String) })
+      )
+      expect(sendEmail).not.toHaveBeenCalled()
+      expect(upsert).toHaveBeenCalledWith(
+        { uid, purpose: PURPOSE.RECOVERY_VERIFY_PHONE },
+        expect.objectContaining({ target: phone, accountId })
+      )
+      expect(audit).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: 'OtpIssued',
+          email: 'citizen@example.com',
+          phone,
+          accountId
+        })
+      )
+    })
+
+    it('should keep an SMS code for a test account instead of sending it', async () => {
+      const testEmail = `citizen@${TEST_EMAIL_DOMAIN}`
+      jest.mocked(lockoutFindOne).mockResolvedValueOnce(null)
+      // @ts-expect-error - partial mock of test data
+      jest.mocked(incrementRequests).mockResolvedValueOnce({ requests: 1 })
+
+      await issueCode(phoneRequest(testEmail), messageOptions)
+
+      expect(sendSms).not.toHaveBeenCalled()
+      expect(testOtpUpsert).toHaveBeenCalledWith(
+        { target: testEmail, purpose: PURPOSE.RECOVERY_VERIFY_PHONE },
+        expect.objectContaining({ code: expect.any(String) })
+      )
     })
   })
 
@@ -312,3 +433,8 @@ describe('otp-service', () => {
     })
   })
 })
+
+/**
+ * @import { WithId } from 'mongodb'
+ * @import { AccountDocument } from '~/src/repositories/accounts-repository.js'
+ */

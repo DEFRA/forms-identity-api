@@ -43,7 +43,35 @@ describe('account routes', () => {
 
     expect(res.statusCode).toBe(200)
     expect(res.result).toEqual({ status: 'valid' })
-    expect(updateEmail).toHaveBeenCalledWith('uid-1', 'acc-id')
+    expect(updateEmail).toHaveBeenCalledWith('uid-1', 'acc-id', undefined)
+  })
+
+  it('PATCH /accounts/uid/id/email passes on the language', async () => {
+    jest.mocked(updateEmail).mockResolvedValueOnce({ status: 'valid' })
+
+    const server = await buildServer()
+
+    const res = await server.inject({
+      method: 'PATCH',
+      url: '/accounts/uid-1/acc-id/email',
+      payload: { language: 'cy' }
+    })
+
+    expect(res.statusCode).toBe(200)
+    expect(updateEmail).toHaveBeenCalledWith('uid-1', 'acc-id', 'cy')
+  })
+
+  it('PATCH /accounts/uid/id/email refuses an unknown language', async () => {
+    const server = await buildServer()
+
+    const res = await server.inject({
+      method: 'PATCH',
+      url: '/accounts/uid-1/acc-id/email',
+      payload: { language: 'fr' }
+    })
+
+    expect(res.statusCode).toBe(400)
+    expect(updateEmail).not.toHaveBeenCalled()
   })
 
   it('PATCH /accounts/uid/id/phone validates and delegates', async () => {

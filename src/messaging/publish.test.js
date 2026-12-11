@@ -2,17 +2,20 @@ import {
   AuditEventMessageCategory,
   AuditEventMessageSchemaVersion,
   AuditEventMessageSource,
-  AuditEventMessageType
+  AuditEventMessageType,
+  IdentityRecoveryNotMatchedReason
 } from '@defra/forms-model'
 
 import { PURPOSE } from '~/src/constants.js'
 import { publishEvent } from '~/src/messaging/publish-base.js'
 import {
   publishAccountDeletionEvent,
+  publishAccountRecoveredEvent,
   publishEmailAddressUpdatedEvent,
   publishIncorrectCodeEnteredEvent,
   publishIncorrectCodeLockoutEvent,
   publishPhoneNumberUpdatedEvent,
+  publishRecoveryDetailsNotMatchedEvent,
   publishRegistrationEvent,
   publishSignOutEvent,
   publishSuccessfulSignInEvent,
@@ -155,6 +158,26 @@ describe('publish identity events', () => {
       createdBy: { id: accountId, displayName: 'old@example.gov.uk' }
     },
     {
+      name: 'account recovered',
+      type: AuditEventMessageType.IDENTITY_ACCOUNT_RECOVERED,
+      run: () =>
+        publishAccountRecoveredEvent(
+          uid,
+          accountId,
+          phone,
+          'old@example.gov.uk',
+          email
+        ),
+      data: {
+        accountId,
+        uid,
+        phone,
+        changed: { old: 'old@example.gov.uk', new: email }
+      },
+      entityId: accountId,
+      createdBy: { id: accountId, displayName: 'old@example.gov.uk' }
+    },
+    {
       name: 'phone number update',
       type: AuditEventMessageType.IDENTITY_PHONE_NUMBER_UPDATED,
       run: () =>
@@ -171,6 +194,21 @@ describe('publish identity events', () => {
       },
       entityId: accountId,
       createdBy: { id: accountId, displayName: '+440000000000' }
+    },
+    {
+      name: 'recovery details not matched',
+      type: AuditEventMessageType.IDENTITY_RECOVERY_DETAILS_NOT_MATCHED,
+      run: () =>
+        publishRecoveryDetailsNotMatchedEvent(
+          uid,
+          IdentityRecoveryNotMatchedReason.EMAIL_NOT_FOUND
+        ),
+      data: {
+        uid,
+        reason: IdentityRecoveryNotMatchedReason.EMAIL_NOT_FOUND
+      },
+      entityId: uid,
+      createdBy: { id: uid, displayName: uid }
     }
   ]
 
