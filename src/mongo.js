@@ -196,7 +196,9 @@ export async function createIndexes(database) {
   // artifacts by account
   await Promise.all(
     ACCOUNT_COLLECTION_NAMES.map((name) =>
-      database.collection(name).createIndex({ 'payload.accountId': 1 }, {})
+      database
+        .collection(name)
+        .createIndex({ 'payload.accountId': 1 }, {}, undefined)
     )
   )
 }
