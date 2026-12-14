@@ -41,7 +41,8 @@ describe('createIndexes', () => {
       {
         unique: true,
         partialFilterExpression: { status: 'active' }
-      }
+      },
+      undefined
     )
   })
 
@@ -62,7 +63,8 @@ describe('createIndexes', () => {
       {
         unique: true,
         partialFilterExpression: { status: 'active' }
-      }
+      },
+      undefined
     )
     expect(database.collection).toHaveBeenCalledWith(ACCOUNTS_COLLECTION_NAME)
   })
