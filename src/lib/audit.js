@@ -3,8 +3,10 @@ import { audit } from '@defra/cdp-auditing'
 
 import {
   publishAccountDeletionEvent,
+  publishAccountRecoveredEvent,
   publishEmailAddressUpdatedEvent,
   publishPhoneNumberUpdatedEvent,
+  publishRecoveryDetailsNotMatchedEvent,
   publishRegistrationEvent,
   publishSignOutEvent,
   publishSuccessfulSignInEvent,
@@ -23,7 +25,9 @@ export const AUDIT_EVENT = {
   OTP_LOCKED_OUT: 'OtpLockedOut',
   SIGN_IN: 'SignIn',
   SIGN_OUT: 'SignOut',
-  REGISTRATION: 'Registration'
+  REGISTRATION: 'Registration',
+  ACCOUNT_RECOVERED: 'AccountRecovered',
+  RECOVERY_DETAILS_NOT_MATCHED: 'RecoveryDetailsNotMatched'
 }
 
 /**
@@ -54,19 +58,42 @@ function auditAccountEvent(event, accountId, email, fields = {}) {
 }
 
 /**
- * A one-time code was issued and sent to an email address. Recorded per
- * request, so a resend is its own event — the trail shows how many codes
- * went to an address and for which interaction.
- * @param {string} uid - the interaction the code belongs to
- * @param {string} email - the address the code was sent to (or account email if sent to phone)
- * @param {string} [phone] - the phone number the code was sent to
+ * A one-time code was issued and sent to an email address or phone number.
+ * Recorded per request, so a resend is its own event: the trail shows how many
+ * codes went to an address, for which interaction and for what purpose.
+ * Every journey that sends a code writes this one event, so the purpose is
+ * what tells a sign-in code from an account change or a recovery code.
+ * @param {object} details
+ * @param {string} details.uid - the interaction the code belongs to
+ * @param {PurposeType} details.purpose - what the code grants
+ * @param {string} details.email - the address the code was sent to, or the
+ * account email if it was sent to a phone
+ * @param {string} [details.phone] - the phone number the code was sent to
+ * @param {string} [details.accountId] - the account the code is for, when one
+ * is known (a sign-in code is issued before the account is looked up)
+ * @param {number} details.requestCount - the number of codes requested for
+ * this address or phone number in the current window, including this one
  */
-export function auditOtpIssued(uid, email, phone) {
+export function auditOtpIssued({
+  uid,
+  purpose,
+  email,
+  phone,
+  accountId,
+  requestCount
+}) {
+  /** @type {Record<string, string>} */
+  const fields = { uid, purpose, requestCount: String(requestCount) }
+
   if (phone) {
-    auditEvent(AUDIT_EVENT.OTP_ISSUED, email, { uid, phone })
-  } else {
-    auditEvent(AUDIT_EVENT.OTP_ISSUED, email, { uid })
+    fields.phone = phone
   }
+
+  if (accountId) {
+    fields.accountId = accountId
+  }
+
+  auditEvent(AUDIT_EVENT.OTP_ISSUED, email, fields)
 }
 
 /**
@@ -160,5 +187,57 @@ export async function auditAccountDeleted(accountId, email) {
 }
 
 /**
+ * A user who could not access their email address proved who they are with
+ * their phone number and changed the email address on their account.
+ * @param {string} uid - the interaction the recovery was completed on
+ * @param {string} accountId - the account `_id`, which is also the OIDC `sub`
+ * @param {string} phone - the phone number the security code was sent to
+ * @param {string} oldEmail - the email address before the recovery
+ * @param {string} newEmail - the new, verified email address
+ */
+export async function auditAccountRecovered(
+  uid,
+  accountId,
+  phone,
+  oldEmail,
+  newEmail
+) {
+  auditAccountEvent(AUDIT_EVENT.ACCOUNT_RECOVERED, accountId, newEmail, {
+    uid,
+    phone,
+    oldEmail,
+    newEmail
+  })
+  await publishAccountRecoveredEvent(uid, accountId, phone, oldEmail, newEmail)
+}
+
+/**
+ * The email address and phone number entered to recover an account do not
+ * match an account. Nothing was sent.
+ *
+ * The audit record holds the details as entered, for investigation. The
+ * published message carries only the interaction and the reason, as it is
+ * used for counting and the details are unverified.
+ * @param {string} uid
+ * @param {string} email - the email address as entered (lower case)
+ * @param {string} phone - the phone number entered, in E.164 format
+ * @param {IdentityRecoveryNotMatchedReason} reason - which detail did not match
+ */
+export async function auditRecoveryDetailsNotMatched(
+  uid,
+  email,
+  phone,
+  reason
+) {
+  auditEvent(AUDIT_EVENT.RECOVERY_DETAILS_NOT_MATCHED, email, {
+    uid,
+    phone,
+    reason
+  })
+  await publishRecoveryDetailsNotMatchedEvent(uid, reason)
+}
+
+/**
+ * @import { IdentityRecoveryNotMatchedReason } from '@defra/forms-model'
  * @import { PurposeType } from '~/src/constants.js'
  */

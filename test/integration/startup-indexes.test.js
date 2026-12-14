@@ -1,5 +1,6 @@
 import {
   ACCOUNTS_COLLECTION_NAME,
+  ACCOUNT_COLLECTION_NAMES,
   GRANTABLE_COLLECTION_NAMES,
   OIDC_COLLECTION_NAMES,
   OTPS_COLLECTION_NAME,
@@ -60,6 +61,15 @@ describe('startup indexes', () => {
     async (name) => {
       expect(await indexesOf(name)).toContainEqual(
         expect.objectContaining({ key: { 'payload.grantId': 1 } })
+      )
+    }
+  )
+
+  it.each(ACCOUNT_COLLECTION_NAMES)(
+    'indexes %s by the account it was issued to',
+    async (name) => {
+      expect(await indexesOf(name)).toContainEqual(
+        expect.objectContaining({ key: { 'payload.accountId': 1 } })
       )
     }
   )

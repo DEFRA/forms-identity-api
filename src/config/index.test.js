@@ -62,5 +62,43 @@ describe('config', () => {
     expect(config.get('otp.notify.smsWelshTemplateId')).toBe(
       process.env.NOTIFY_OTP_SMS_WELSH_TEMPLATE_ID
     )
+    expect(config.get('otp.notify.emailChangedTemplateId')).toBe(
+      process.env.NOTIFY_EMAIL_CHANGED_TEMPLATE_ID
+    )
+  })
+
+  describe('the email-changed template', () => {
+    const original = process.env.NOTIFY_EMAIL_CHANGED_TEMPLATE_ID
+
+    afterEach(() => {
+      process.env.NOTIFY_EMAIL_CHANGED_TEMPLATE_ID = original
+    })
+
+    /**
+     * Loads a fresh copy of the config, which validates on load. The `.env`
+     * file is not read, so that a value in it cannot fill in a missing one.
+     */
+    function loadConfig() {
+      jest.isolateModules(() => {
+        jest.doMock('dotenv/config', () => ({}))
+        jest.requireActual('~/src/config/index.js')
+      })
+    }
+
+    it('is refused when it is empty', () => {
+      process.env.NOTIFY_EMAIL_CHANGED_TEMPLATE_ID = ''
+
+      expect(loadConfig).toThrow(
+        'otp.notify.emailChangedTemplateId: must be a string with a value'
+      )
+    })
+
+    it('is refused when it is missing', () => {
+      delete process.env.NOTIFY_EMAIL_CHANGED_TEMPLATE_ID
+
+      expect(loadConfig).toThrow(
+        'otp.notify.emailChangedTemplateId: must be a string with a value'
+      )
+    })
   })
 })

@@ -45,7 +45,6 @@ describe('signin routes', () => {
     expect(requestOtp).toHaveBeenCalledWith(
       'uid-1',
       'a@b.com',
-      'EMAIL',
       'SIGNIN_VERIFY_EMAIL',
       { serviceName: undefined, language: 'en-GB', accountId: undefined }
     )

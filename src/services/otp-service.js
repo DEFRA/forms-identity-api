@@ -5,6 +5,7 @@ import argon2 from 'argon2'
 import { config } from '~/src/config/index.js'
 import { CY, PURPOSE, STATUS, TRANSPORT } from '~/src/constants.js'
 import { getActionContextForPurpose } from '~/src/helpers/language-helper.js'
+import { getTransportType } from '~/src/helpers/transport-helper.js'
 import {
   auditOtpIssued,
   auditOtpLockout,
@@ -39,6 +40,9 @@ const LOCKOUT_MAX_REQUESTS = config.get('otp.lockout.maxRequests')
 const LOCKOUT_WINDOW_MS = config.get('otp.lockout.windowSeconds') * 1000
 const LOCKOUT_MS = config.get('otp.lockout.durationSeconds') * 1000
 
+/** The status checkCode returns for a code that matches the record */
+export const MATCHED = 'matched'
+
 /**
  * argon2id cost for a code hash, at the OWASP minimum. A code is random,
  * short-lived and has an attempt limit, so this cost is sufficient. Uses
@@ -55,6 +59,13 @@ const CODE_HASH_OPTIONS = {
 
 /**
  * @typedef {{ codeHash: string, uid: string, purpose: PurposeType, verified: boolean, consumed: boolean, accountId?: string }} ClaimType
+ * @typedef {{ uid: string, purpose: PurposeType, verified: boolean, consumed: boolean, accountId?: string }} OtpFilter
+ */
+
+/**
+ * @typedef {object} MessageOptions
+ * @property {string} language - the language for the messages
+ * @property {string} [serviceName] - the name of the form, for the messages
  */
 
 // Every OTP operation filters on {uid, purpose, and possibly accountId} — never uid alone — so codes
@@ -98,31 +109,30 @@ async function getAccountWithGuard(accountId) {
  * {uid, purpose} (upsert = resend semantics: one live code per authority
  * per interaction) and delivers the plaintext via Notify. A code that goes
  * by email to a test address is kept for the test to read (see
- * test-otp-service.js).
+ * test-otp-service.js). The transport is set by the purpose.
  * @param {string} uid
  * @param { string | undefined } email - not used if sending by SMS
- * @param {typeof TRANSPORT[keyof typeof TRANSPORT]} transportType
  * @param {PurposeType} purpose
- * @param {{ serviceName?: string, language: string, accountId?: string }} options - additional options
+ * @param {MessageOptions & { accountId?: string }} options - additional options
  * Options:
  * serviceName - name of the service sending the OTP
  * language - language for the OTP message
  * accountId - id of account if email address not passed in
  */
-export async function requestOtp(uid, email, transportType, purpose, options) {
+export async function requestOtp(uid, email, purpose, options) {
   let target = email?.toLowerCase()
-  let accountEmail = ''
   const { serviceName, language, accountId } = options
+
+  /** @type {WithId<AccountDocument> | undefined} */
+  let account
 
   if (purpose !== PURPOSE.SIGNIN_VERIFY_EMAIL) {
     // Verify account exists
-    const account = await getAccountWithGuard(accountId)
+    account = await getAccountWithGuard(accountId)
 
     if (usePhoneFromAccount(purpose)) {
       // Get phone from account - ignore anything passed in
       target = account.phone
-      // Get account email for auditing purposes
-      accountEmail = account.email
     }
 
     if (useEmailFromAccount(purpose)) {
@@ -135,14 +145,55 @@ export async function requestOtp(uid, email, transportType, purpose, options) {
     throw Boom.badRequest()
   }
 
-  const lockedUntil = await claimOtpRequest(uid, purpose, target)
+  const result = await issueCode(
+    { uid, purpose, target, account },
+    { language, serviceName }
+  )
 
-  if (lockedUntil) {
+  if (result.status === STATUS.LOCKED_OUT) {
+    return result
+  }
+
+  return { status: STATUS.OTP_ISSUED }
+}
+
+/**
+ * Issues a code for {uid, purpose}: counts the request against the target,
+ * stores only the argon2 hash (upsert = resend semantics: one live code per
+ * authority per interaction) and delivers the plain code. The transport is
+ * set by the purpose.
+ *
+ * Delivery:
+ * - by email, a code for a test address is kept for the test to read
+ *   instead of being sent (see test-otp-service.js)
+ * - by SMS, a code for a test account (one whose email address is a test
+ *   address) is kept under the account's email address instead of being
+ *   sent
+ * @param {object} request
+ * @param {string} request.uid
+ * @param {PurposeType} request.purpose
+ * @param {string} request.target - lowercased email, or E.164 phone number
+ * @param {WithId<AccountDocument>} [request.account] - the account the code
+ * is for: its id is stored on the record, and its email address is audited
+ * for an SMS code. Absent for sign-in.
+ * @param {MessageOptions} messageOptions
+ * @returns {Promise<{ status: 'locked-out', lockedUntil: string } | { status: 'otp-issued' }>}
+ */
+export async function issueCode(
+  { uid, purpose, target, account },
+  { language, serviceName }
+) {
+  const accountId = account?._id
+  const claim = await claimOtpRequest(uid, purpose, target)
+
+  if (claim.lockedUntil) {
     return {
       status: STATUS.LOCKED_OUT,
-      lockedUntil: lockedUntil.toISOString()
+      lockedUntil: claim.lockedUntil.toISOString()
     }
   }
+
+  const { requests } = claim
 
   const code = generateCode()
   const codeHash = await argon2.hash(code, CODE_HASH_OPTIONS)
@@ -161,17 +212,36 @@ export async function requestOtp(uid, email, transportType, purpose, options) {
     }
   )
 
-  if (transportType === TRANSPORT.EMAIL) {
+  if (getTransportType(purpose) === TRANSPORT.EMAIL) {
     if (isTestAddress(target)) {
       // A test address has no mailbox
       await keepTestOtp(target, purpose, code, expireAt)
     } else {
       await sendOtpEmail(target, code, purpose, language, serviceName)
     }
-    auditOtpIssued(uid, target)
+    auditOtpIssued({
+      uid,
+      purpose,
+      email: target,
+      accountId,
+      requestCount: requests
+    })
   } else {
-    await sendOtpSms(target, code, purpose, language, serviceName)
-    auditOtpIssued(uid, accountEmail, target)
+    const accountEmail = account?.email ?? ''
+    if (isTestAddress(accountEmail)) {
+      // A test account's number is an Ofcom test number, so no phone exists
+      await keepTestOtp(accountEmail, purpose, code, expireAt)
+    } else {
+      await sendOtpSms(target, code, purpose, language, serviceName)
+    }
+    auditOtpIssued({
+      uid,
+      purpose,
+      email: accountEmail,
+      phone: target,
+      accountId,
+      requestCount: requests
+    })
   }
 
   return { status: STATUS.OTP_ISSUED }
@@ -185,8 +255,10 @@ export async function requestOtp(uid, email, transportType, purpose, options) {
  * starting a fresh interaction for every request does not buy a fresh count.
  * @param {string} uid
  * @param {PurposeType} purpose - the purpose for which the OTP is requested
- * @param {string} target - lowercased email
- * @returns {Promise<Date | null>} when the lockout lifts, or null if not locked out
+ * @param {string} target - lowercased email, or E.164 phone number
+ * @returns {Promise<ClaimResult>} when the lockout lifts if the address is
+ * locked out, otherwise the number of requests counted in the current window
+ * for the OtpIssued audit record
  */
 async function claimOtpRequest(uid, purpose, target) {
   const attempt = () =>
@@ -210,6 +282,7 @@ async function claimOtpRequest(uid, purpose, target) {
  * @param {PurposeType} purpose
  * @param {string} target
  * @param {ClientSession} session
+ * @returns {Promise<ClaimResult>}
  */
 async function claimOtpRequestInTransaction(uid, purpose, target, session) {
   const now = new Date()
@@ -219,7 +292,7 @@ async function claimOtpRequestInTransaction(uid, purpose, target, session) {
   // The address is locked. Refuse the request and leave the record as it
   // is, so that requests during a lockout keep the same unlock time
   if (existing?.lockedUntil && existing.lockedUntil.getTime() > now.getTime()) {
-    return existing.lockedUntil
+    return { lockedUntil: existing.lockedUntil }
   }
 
   if (existing && hasWindowElapsed(existing, now)) {
@@ -249,7 +322,7 @@ async function claimOtpRequestInTransaction(uid, purpose, target, session) {
 
   if (counter.requests <= LOCKOUT_MAX_REQUESTS) {
     // The count is in the limit: permit the request.
-    return null
+    return { lockedUntil: null, requests: counter.requests }
   }
 
   // The count is above the limit: lock the address. The filter matches
@@ -268,7 +341,7 @@ async function claimOtpRequestInTransaction(uid, purpose, target, session) {
     await auditOtpLockout(uid, purpose, target, lockedUntil)
   }
 
-  return lockedUntil
+  return { lockedUntil }
 }
 
 /**
@@ -396,7 +469,7 @@ export async function verifyOtp(uid, code, purpose, id) {
  * @returns {Promise<VerifyResult>}
  */
 async function verifyOtpInTransaction(uid, code, purpose, id, session) {
-  /** @type {{ uid: string, purpose: PurposeType, verified: boolean, consumed: boolean, accountId?: string }} */
+  /** @type {OtpFilter} */
   const filter = {
     uid,
     purpose,
@@ -406,38 +479,17 @@ async function verifyOtpInTransaction(uid, code, purpose, id, session) {
   if (purpose !== PURPOSE.SIGNIN_VERIFY_EMAIL) {
     filter.accountId = id
   }
-  const doc = await otpsRepository.findOne(filter, session)
 
-  /** @type {VerifyResult} */
-  const consumedOrExpiredResult = {
-    status: STATUS.INVALID_CODE_CONSUMED_OR_EXPIRED
+  const checked = await checkCode(filter, code, id, session)
+
+  if (checked.status !== MATCHED) {
+    return checked
   }
 
-  if (!doc || !isGuessable(doc)) {
-    return consumedOrExpiredResult
-  }
-
-  // Every write below pins codeHash so it only lands on the exact record
-  // version that was read — a concurrent resend replaces the hash, and a
-  // stale guess or superseded code must never spend (or burn) the fresh code
-  const claim = { ...filter, codeHash: doc.codeHash }
-
-  const ok = await argon2.verify(doc.codeHash, code)
+  const { doc, claim } = checked
 
   /** @type {VerifyResult} */
   const failResult = { status: STATUS.INVALID }
-
-  if (!ok) {
-    const { consumed, target } = await spendAttempt(claim, session)
-
-    if (consumed) {
-      await publishIncorrectCodeLockoutEvent(uid, purpose, id, target)
-    } else {
-      await publishIncorrectCodeEnteredEvent(uid, purpose, id, target)
-    }
-
-    return consumed ? consumedOrExpiredResult : failResult
-  }
 
   const account = doc.accountId
     ? await accountsRepository.findById(doc.accountId, session)
@@ -465,6 +517,66 @@ async function verifyOtpInTransaction(uid, code, purpose, id, session) {
   }
 
   return { status: STATUS.PHONE_REQUIRED }
+}
+
+/**
+ * Checks a submitted code against the one record that matches the filter.
+ * A wrong code spends an attempt, and the last attempt uses up the record.
+ *
+ * The result for a match includes the claim: the filter pinned to the hash
+ * that was read. Every write the caller makes with it lands only on that
+ * version of the record — a concurrent resend replaces the hash, and a stale
+ * guess or superseded code must never spend (or burn) the fresh code.
+ *
+ * Run it in a transaction and pass the session, so that the attempt spent,
+ * the record used up and the audit message for them commit together.
+ * @param {OtpFilter} filter - must include uid, purpose, verified: false and consumed: false
+ * @param {string} code
+ * @param {string | undefined} accountId - the account for the incorrect-code audit messages
+ * @param {ClientSession} session
+ * @returns {Promise<{ status: 'invalid' } | { status: 'invalid-code-format' } | { status: 'invalid-code-consumed-or-expired' } | { status: 'matched', doc: OtpDocument, claim: OtpFilter & { codeHash: string } }>}
+ */
+export async function checkCode(filter, code, accountId, session) {
+  // A code that fails the shape schema cannot be a real code: turn it away as
+  // invalid before any lookup, and without spending a guess.
+  if (codeSchema.validate(code).error) {
+    return { status: STATUS.INVALID_CODE_FORMAT }
+  }
+
+  const doc = await otpsRepository.findOne(filter, session)
+
+  if (!doc || !isGuessable(doc)) {
+    return { status: STATUS.INVALID_CODE_CONSUMED_OR_EXPIRED }
+  }
+
+  const claim = { ...filter, codeHash: doc.codeHash }
+
+  const ok = await argon2.verify(doc.codeHash, code)
+
+  if (ok) {
+    return { status: MATCHED, doc, claim }
+  }
+
+  const { consumed, target } = await spendAttempt(claim, session)
+
+  if (consumed) {
+    await publishIncorrectCodeLockoutEvent(
+      filter.uid,
+      filter.purpose,
+      accountId,
+      target
+    )
+    return { status: STATUS.INVALID_CODE_CONSUMED_OR_EXPIRED }
+  }
+
+  await publishIncorrectCodeEnteredEvent(
+    filter.uid,
+    filter.purpose,
+    accountId,
+    target
+  )
+
+  return { status: STATUS.INVALID }
 }
 
 /**
@@ -593,6 +705,8 @@ export async function findOtp(uid, purpose) {
  * @import { OtpDocument } from '~/src/repositories/otps-repository.js'
  * @import { OtpLockoutDocument } from '~/src/repositories/otp-lockouts-repository.js'
  * @import { PurposeType } from '~/src/constants.js'
+ * @import { AccountDocument } from '~/src/repositories/accounts-repository.js'
  * @typedef {{ status: 'invalid' } | { status: 'invalid-code-format' } | { status: 'invalid-code-consumed-or-expired' } | { status: 'phone-required' } | { status: 'signed-in', accountId: string } | { status: 'valid' }} VerifyResult
  * @typedef {{ status: 'invalid' } | { status: 'invalid-phone' } | { status: 'signed-in', accountId: string }} CompleteResult
+ * @typedef {{ lockedUntil: Date } | { lockedUntil: null, requests: number }} ClaimResult
  */

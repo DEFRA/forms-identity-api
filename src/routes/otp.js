@@ -2,7 +2,8 @@ import Boom from '@hapi/boom'
 import Joi from 'joi'
 
 import { EN_GB, PURPOSE, TRANSPORT } from '~/src/constants.js'
-import { getTransportType } from '~/src/routes/otp-helper.js'
+import { getTransportType } from '~/src/helpers/transport-helper.js'
+import { isRecoveryPurpose } from '~/src/routes/otp-helper.js'
 import { findOtp, requestOtp, verifyOtp } from '~/src/services/otp-service.js'
 
 const transportSchema = Joi.string()
@@ -10,6 +11,14 @@ const transportSchema = Joi.string()
   .default(TRANSPORT.EMAIL)
 const purposeSchema = Joi.string()
   .valid(...Object.keys(PURPOSE))
+  .default(PURPOSE.SIGNIN_VERIFY_EMAIL)
+
+// The recovery purposes are issued and verified only through the /recovery
+// routes, which find the account themselves rather than trust the caller
+const nonRecoveryPurposeSchema = Joi.string()
+  .valid(
+    ...Object.values(PURPOSE).filter((purpose) => !isRecoveryPurpose(purpose))
+  )
   .default(PURPOSE.SIGNIN_VERIFY_EMAIL)
 
 export const SERVICE_NAME_MAX_LENGTH = 150
@@ -25,7 +34,7 @@ export const SERVICE_NAME_MAX_LENGTH = 150
 const SERVICE_NAME_URL_LIKE =
   /\/\/|\b(?:javascript|vbscript|data|mailto|tel|sms|https?|ftp):|www\.|[\p{L}\p{N}-]\.[a-z]{2}/iu
 
-const serviceNameSchema = Joi.string()
+export const serviceNameSchema = Joi.string()
   .trim()
   .allow('')
   .custom(sanitiseServiceName)
@@ -58,7 +67,7 @@ export default /** @type {ServerRoute[]} */ ([
         payload: Joi.object({
           uid: Joi.string().required(),
           transport: transportSchema,
-          purpose: purposeSchema,
+          purpose: nonRecoveryPurposeSchema,
           // Account id should only be allowed for ACCOUNT_ purposes
           accountId: Joi.when('purpose', {
             is: PURPOSE.SIGNIN_VERIFY_EMAIL,
@@ -87,20 +96,13 @@ export default /** @type {ServerRoute[]} */ ([
       } = /** @type {{ uid: string, transport: TransportType, purpose: PurposeType, accountId?: string, target: string, serviceName?: string, language: string }} */ (
         request.payload
       )
-      // Further guards (in addition to Joi schema)
-      if (
-        getTransportType(purpose) === TRANSPORT.EMAIL &&
-        transport !== TRANSPORT.EMAIL
-      ) {
+      // Further guard (in addition to Joi schema). The service works out the
+      // transport from the purpose, so a transport that does not match the
+      // purpose is an error in the request.
+      if (transport !== getTransportType(purpose)) {
         throw Boom.badRequest()
       }
-      if (
-        getTransportType(purpose) === TRANSPORT.SMS &&
-        transport !== TRANSPORT.SMS
-      ) {
-        throw Boom.badRequest()
-      }
-      return requestOtp(uid, target, transport, purpose, {
+      return requestOtp(uid, target, purpose, {
         serviceName,
         language,
         accountId
@@ -120,7 +122,7 @@ export default /** @type {ServerRoute[]} */ ([
             then: Joi.forbidden(),
             otherwise: Joi.string().required()
           }),
-          purpose: purposeSchema
+          purpose: nonRecoveryPurposeSchema
         })
       }
     },

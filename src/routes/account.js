@@ -1,6 +1,7 @@
 import { StatusCodes } from 'http-status-codes'
 import Joi from 'joi'
 
+import { CY, EN_GB } from '~/src/constants.js'
 import { telephoneSchema } from '~/src/lib/telephone.js'
 import {
   deleteAccount,
@@ -47,7 +48,7 @@ export default /** @type {ServerRoute[]} */ (
         return h.response().code(StatusCodes.NO_CONTENT)
       }
     }),
-    /** @type {ServerRoute<{ Params: { uid: string, id: string } }>} */
+    /** @type {ServerRoute<{ Payload: { language?: string } | null, Params: { uid: string, id: string } }>} */
     ({
       method: 'PATCH',
       path: '/accounts/{uid}/{id}/email',
@@ -56,13 +57,17 @@ export default /** @type {ServerRoute[]} */ (
           params: Joi.object({
             uid: Joi.string().required(),
             id: Joi.string().required()
-          })
+          }),
+          // the language of the email sent to the previous address
+          payload: Joi.object({
+            language: Joi.string().valid(EN_GB, CY).optional()
+          }).allow(null)
         }
       },
       async handler(request) {
         const { uid, id } = request.params
         // New email is derived from OTP that has been verified
-        const res = await updateEmail(uid, id)
+        const res = await updateEmail(uid, id, request.payload?.language)
         return res
       }
     }),

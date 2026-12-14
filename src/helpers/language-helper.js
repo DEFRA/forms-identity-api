@@ -21,7 +21,13 @@ export function getActionContextForPurpose(purpose, language) {
       : 'confirm your new email address',
     [PURPOSE.ACCOUNT_DELETE_ACCOUNT_VERIFY_EMAIL]: isWelsh
       ? 'dileu eich manylion mewngofnodi'
-      : 'delete your sign-in'
+      : 'delete your sign-in',
+    [PURPOSE.RECOVERY_VERIFY_PHONE]: isWelsh
+      ? 'newid eich cyfeiriad e-bost'
+      : 'change your email address',
+    [PURPOSE.RECOVERY_VERIFY_EMAIL]: isWelsh
+      ? 'cadarnhau eich cyfeiriad e-bost newydd'
+      : 'confirm your new email address'
   })
   return {
     action: actionLookup[purpose],
